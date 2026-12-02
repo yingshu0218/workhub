@@ -26,7 +26,6 @@ import type { Activity, Customer, Habit, Ledger, Link, Note, Project, Todo, Tran
 export const READ_LIMITS = {
   searchEntities: 20,
   listTransactions: 50,
-  listTodos: 50,
   listLedgers: 50,
   listHabits: 50,
   // P2 动作扩面：项目 / 笔记 / 文件夹（同域最小投影，上限 50）
@@ -84,18 +83,6 @@ export const listTransactionsSchema = z.object({
 /** getCustomer(id)：基本档案 + 关系档位摘要，不含 relations 全量与附件（§2.2，上限 1） */
 export const getCustomerSchema = z.object({
   id: z.string().min(1, '请提供客户 id（应由 resolveEntity 消解产出）'),
-})
-
-/** listTodos(filter)：同域最小投影（§2.2） */
-export const listTodosSchema = z.object({
-  status: z.enum(['todo', 'done']).optional(),
-  /** 四档优先级（含旧档位别名 P1/P2/P3，归一化后统一筛选） */
-  priority: z
-    .enum(['high', 'mid', 'low', 'none', 'P1', 'P2', 'P3'])
-    .optional()
-    .transform((v) => (v === undefined ? undefined : normalizeTodoPriority(v))),
-  customerId: z.string().optional(),
-  projectId: z.string().optional(),
 })
 
 /** listLedgers()：账本最小投影（§2.2） */
@@ -160,22 +147,6 @@ function projectTransaction(t: Transaction, txnIndex: ReadonlyMap<string, TxnLin
     ...(links.customerIds.length > 0 ? { customerIds: links.customerIds, customerId: links.customerIds[0] } : {}),
     ...(links.projectIds.length > 0 ? { projectIds: links.projectIds, projectId: links.projectIds[0] } : {}),
     ...(links.todoIds.length > 0 ? { todoIds: links.todoIds, todoId: links.todoIds[0] } : {}),
-  }
-}
-
-function projectTodo(t: Todo) {
-  return {
-    id: t.id,
-    title: t.title,
-    priority: t.priority,
-    /** 四档中文档位说明（Agent 读回后无需自己映射 P1/P2/P3 语义） */
-    priorityLabel: todoPriorityFullLabel(t.priority),
-    status: t.status,
-    ...(t.dueAt ? { dueAt: t.dueAt } : {}),
-    ...(t.customerId ? { customerId: t.customerId } : {}),
-    ...(t.projectId ? { projectId: t.projectId } : {}),
-    /** 标签（Issue #148）：与 UI 同款口径，Agent 读回后可直接展示/筛选 */
-    ...(t.tags?.length ? { tags: t.tags } : {}),
   }
 }
 
@@ -273,19 +244,6 @@ export async function getCustomer(input: unknown): Promise<ReadResult> {
   return { items: [projectCustomer(c, relationLinks)], count: 1, truncated: false }
 }
 
-/** listTodos：待办查询（最小投影） */
-export async function listTodos(input: unknown): Promise<ReadResult> {
-  const d = listTodosSchema.parse(input ?? {})
-  const rows = alive(await storage.list<Todo>('todos'))
-    .filter((t) => (d.status ? t.status === d.status : true))
-    // 存量数据仍是 P1/P2/P3，比较前先归一化（normalizeTodoPriority 读侧收口）
-    .filter((t) => (d.priority ? normalizeTodoPriority(t.priority) === d.priority : true))
-    .filter((t) => (d.customerId ? t.customerId === d.customerId : true))
-    .filter((t) => (d.projectId ? t.projectId === d.projectId : true))
-    .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity))
-  return envelope(rows.map(projectTodo), READ_LIMITS.listTodos)
-}
-
 /** listLedgers：账本清单（记账前置：Agent 需先知道有哪些账本，缺省走 isDefault） */
 export async function listLedgers(input: unknown): Promise<ReadResult> {
   listLedgersSchema.parse(input ?? {})
@@ -335,8 +293,7 @@ export async function searchEntities(input: unknown): Promise<ReadResult> {
   const allowed = d.types ? new Set<SearchEntityType>(d.types) : undefined
   // 待办结果补档位语义（Issue #148 后续 · 上轮审计建议 5）：
   // `searchAll` 的投影只有 {title, subtitle, path}，Agent 拿到的待办**不带档位**，
-  // 与 `listTodos` 的 `priorityLabel` 口径不一致（同一实体两处读回形状不同）。
-  // 这里按 id 回填四档档位全称（如「高 · 重要紧急」），让 AI 侧与 UI / listTodos 同源。
+  // 按 ID 回填四档档位全称（如「高 · 重要紧急」），与 UI / query_tasks 共用档位规则。
   const priorityById = new Map(
     alive(todos).map((t) => [t.id, { priority: normalizeTodoPriority(t.priority), priorityLabel: todoPriorityFullLabel(t.priority) }]),
   )
@@ -445,7 +402,6 @@ export const READ_TOOLS = {
   searchEntities: 'searchEntities',
   getCustomer: 'getCustomer',
   listTransactions: 'listTransactions',
-  listTodos: 'listTodos',
   listLedgers: 'listLedgers',
   listHabits: 'listHabits',
   listProjects: 'listProjects',

@@ -115,7 +115,7 @@ PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅
 
 ## 8. 接入 Agent（本项目自带的桥）
 
-当前 **57 个业务工具**（`tools/list` 另含 `confirm_preview`，共58条），schema唯一源仍是 `src/agent/skillSource.ts`。`listHabits` 仅供读取历史记录，4个习惯写工具已退役。
+静态目录有 **50 个业务工具**，schema 以 `src/agent/skillSource.ts` 为准。独立接入的 `tools/list` 按本次凭据与部署域过滤，有可确认写入时才附 `confirm_preview`。六种 `preview_*` 统一使用 `commit_operation` 提交。`listHabits` 仅供已有 `habit:read` 的凭据读取历史记录。
 远程 Agent 直连 `https://<站点>/relay/mcp`，标准 MCP over HTTP、`Authorization: Bearer <独立凭据>`；不需要仓库、本机进程或在线网页。
 
 - 主路径：拥有者登录 → 设置「Agent 接入」→ 按客户端名称生成限时、一次性的配对码。可把短码交给预期接入的 Agent 兑换；服务端只存配对码和长期凭据的散列，凭据可按接入名称单独撤销，恢复世代也会使旧凭据失效。

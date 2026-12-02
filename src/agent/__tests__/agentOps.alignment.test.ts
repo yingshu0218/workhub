@@ -200,11 +200,13 @@ describe('风险分级接线（P1 复审 ① 防再犯）', () => {
   it('AGENT_TOOLS 每个工具的 risk 必须是 low/medium/high 字面量，且与 TOOL_RISK 声明一致', async () => {
     const { AGENT_TOOLS } = await import('../executor')
     const { TOOL_RISK } = await import('../schema')
+    const { PERSONAL_TOOLS } = await import('../personalTools')
 
-    // 注册表键与分级表键完全对齐，不允许漏注册
-    expect(Object.keys(AGENT_TOOLS).sort()).toEqual(Object.keys(TOOL_RISK).sort())
+    const serverOnly = PERSONAL_TOOLS.filter(t => t.kind !== 'query').map(t => [t.name, t] as const)
+    const registered = [...Object.entries(AGENT_TOOLS), ...serverOnly]
+    expect(registered.map(([name]) => name).sort()).toEqual(Object.keys(TOOL_RISK).sort())
 
-    for (const [name, tool] of Object.entries(AGENT_TOOLS)) {
+    for (const [name, tool] of registered) {
       // 若误把整张 TOOL_RISK map 赋给 risk，此断言立即失败（map 是 object 不是字面量）
       expect(['low', 'medium', 'high']).toContain(tool.risk)
       expect(tool.risk).toBe(TOOL_RISK[name])

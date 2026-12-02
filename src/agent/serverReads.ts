@@ -1,7 +1,9 @@
-import { projectRecord, TABLE_DOMAIN } from '@/commands/personal'
+import { projectRecord } from '@/commands/personal'
+import { TABLE_DOMAIN } from '@/commands/core'
 import { isRetiredHabitTool, RETIRED_FEATURE_MESSAGE } from '@/commands/retiredFeatures'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { PERSONAL_TOOL_MAP } from './personalTools'
+import { COMMIT_OPERATION, PERSONAL_TOOL_MAP } from './personalTools'
+import { agentToolVisibility, legacyReadDomain, type AgentToolPrincipal } from './discovery'
 import { stagePlan, requestId as newRequestId } from '@/storage/commandPlan'
 import type { StorageAdapter } from '@/storage/types'
 import { eventBus, setEventInterceptor, type AppEvent } from '@/shared/eventBus'
@@ -9,15 +11,13 @@ import { z } from 'zod'
 import { createPocketBaseAdapter } from '@/storage/pocketbase'
 import { setStorageAdapter } from '@/storage'
 import { dispatchAgentTool, AGENT_TOOLS } from './executor'
-import { TOOL_RISK, TOOL_DOMAIN, resolveEntitySchema } from './schema'
-import { TOOL_SUMMARIES } from './skillSource'
-import { toolJsonSchema } from './jsonSchema'
+import { TOOL_DOMAIN, resolveEntitySchema } from './schema'
+import { toolCatalog } from './skillSource'
 import { needsPreview, previewEnvelope } from './confirmFlow'
 import { resolveEntity, type ResolveResult } from './resolver'
 import {
   listTransactions,
   getCustomer,
-  listTodos,
   listLedgers,
   listHabits,
   listLinks,
@@ -27,7 +27,6 @@ import {
   searchEntities,
   listTransactionsSchema,
   getCustomerSchema,
-  listTodosSchema,
   listLedgersSchema,
   listHabitsSchema,
   listProjectsSchema,
@@ -95,7 +94,6 @@ export const SERVER_READ_TOOLS = {
   'searchEntities': { schema: searchEntitiesSchema, run: (i: unknown) => wrapRead(searchEntitiesSchema, searchEntities, i) },
   'getCustomer': { schema: getCustomerSchema, run: (i: unknown) => wrapRead(getCustomerSchema, getCustomer, i) },
   'listTransactions': { schema: listTransactionsSchema, run: (i: unknown) => wrapRead(listTransactionsSchema, listTransactions, i) },
-  'listTodos': { schema: listTodosSchema, run: (i: unknown) => wrapRead(listTodosSchema, listTodos, i) },
   'listLedgers': { schema: listLedgersSchema, run: (i: unknown) => wrapRead(listLedgersSchema, listLedgers, i) },
   'listHabits': { schema: listHabitsSchema, run: (i: unknown) => wrapRead(listHabitsSchema, listHabits, i) },
   'listProjects': { schema: listProjectsSchema, run: (i: unknown) => wrapRead(listProjectsSchema, listProjects, i) },
@@ -106,56 +104,10 @@ export const SERVER_READ_TOOLS = {
 
 export type ServerReadToolName = keyof typeof SERVER_READ_TOOLS
 
-/** 工具描述（与浏览器桥同口径：域 + 风险级，参数细节在 schema） */
-function describeTool(name: string, risk: string): string {
-  if (name === 'listHabits') return '只读历史习惯记录；需要已有 habit:read 能力。习惯写入和奖杯能力已退役，当前后台配对界面不提供 habit:read 的签发选项。'
-  const summary = TOOL_SUMMARIES[name] ?? `${name}（域：${TOOL_DOMAIN[name] ?? 'unknown'}，风险：${risk}）`
-  if (name === 'searchEntities') return `${summary}。独立配对 Agent 当前没有该工具的服务端读取授权，请用 resolve_contacts、resolve_topics、query_tasks、search_activities 或 listNotes 等定域查询。工具可见不代表可执行。`
-  const isPersonalCommand = name === 'cancel_operation' || name.startsWith('preview_') || name.startsWith('commit_')
-  const writeContext = isPersonalCommand
-    ? '个人 preview_*、commit_* 和 cancel_operation 必须按 inputSchema 显式提供 requestId 与 generation。preview_* 只保存待确认计划；commit_* 前先调用对应 preview_*，向用户说明实际计划并取得确认，再把该预览的 confirmHint.args 原样传给 confirm_preview，最后以相同 requestId/generation、previewId 和一次性 confirmToken 调用 commit_*。cancel_operation 只接受发起该操作的同一客户端原上下文。'
-    : Object.hasOwn(AGENT_TOOLS, name)
-      ? '写入上下文：旧式写工具首次调用需要稳定 requestId 和原 generation；中/高风险首次预览若缺失可由服务补齐并返回实际值，之后必须沿用，低风险直写须在首次调用前提供。结果未知时以同客户端、同参数、同 requestId/generation 查询回执或重试。中/高风险按预览实际返回的 confirmHint.args 原样调用 confirm_preview，取得用户明确确认后再以原参数和 confirmToken 重试；不要重建 hint。'
-      : ''
-  return `${summary}（风险：${risk}）；参数见 inputSchema。${writeContext ? `${writeContext} ` : ''}工具清单仅用于发现，服务端仍会按凭据能力、部署白名单、数据世代和客户端身份逐请求授权。`
-}
-
-/** 公开参数可被普通 MCP 客户端提交；旧 _meta 仅保留兼容，不再是完成提交的前提。 */
-
-/** 服务端工具清单（MCP tools/list 条目；risk/domain 与 schema.ts 的声明表同源） */
-export function serverToolsList(domains: Record<string, boolean> = {}): Array<{
-  name: string
-  description: string
-  risk: string
-  domain: string
-  inputSchema: unknown
-}> {
-  const read = (Object.keys(SERVER_READ_TOOLS) as ServerReadToolName[]).map((name) => ({
-    name,
-    description: describeTool(name, TOOL_RISK[name] ?? 'low'),
-    risk: TOOL_RISK[name] ?? 'low',
-    domain: TOOL_DOMAIN[name] ?? 'read',
-    inputSchema: toolJsonSchema(name, SERVER_READ_TOOLS[name].schema),
-  }))
-  // P3 写工具必须出现在清单里：MCP 客户端只会调用 tools/list 列出的工具。
-  // 只实现 handles() 而不广告 = 工具"存在但永远调不到"（2026-11-01 正式站实测踩到：
-  // 白名单全开、写工具能按名字调通，但 tools/list 只有 12 个读工具，Agent 看不到）。
-  const write = (Object.keys(AGENT_TOOLS) as Array<keyof typeof AGENT_TOOLS>)
-    .filter((name) => {
-      const domain = TOOL_DOMAIN[name as string]
-    return domain ? domains[domain] === true && !Object.hasOwn(SERVER_READ_TOOLS, name) : false
-    })
-    .map((name) => {
-      const tool = AGENT_TOOLS[name]
-      return {
-        name: name as string,
-        description: describeTool(name as string, tool.risk ?? 'low'),
-        risk: tool.risk ?? 'low',
-        domain: TOOL_DOMAIN[name as string] ?? '',
-        inputSchema: toolJsonSchema(name as string, tool.schema),
-      }
-    })
-  return [...read, ...write]
+/** 同一份静态定义供生成器和服务器使用，每次发现只计算本凭据可见项。 */
+export function serverToolsList(domains: Record<string, boolean> = {}, principal?: AgentToolPrincipal) {
+  const visible = principal?.agentKey ? agentToolVisibility(principal, domains) : undefined
+  return toolCatalog().filter(tool => domains[tool.domain] === true && (!visible || visible(tool.name, tool.domain)))
 }
 
 /** 是否服务端读工具（旧导出保留：测试与文档引用；路由判定已统一到 initServerExecutor.handles） */
@@ -166,7 +118,7 @@ export function handlesServerTool(name: string): boolean {
 /** 服务端执行一个读工具（输入不合法返回可操作错误而非抛出） */
 export async function dispatchServerReadTool(name: string, input: unknown): Promise<ServerOpResult> {
   const tool = (SERVER_READ_TOOLS as unknown as Record<string, ServerTool | undefined>)[name]
-  if (!tool) {
+  if (!Object.hasOwn(SERVER_READ_TOOLS, name) || !tool) {
     return {
       ok: false,
       error: `未知工具：${name}（服务端执行器只承载读工具，写工具请经浏览器桥）`,
@@ -192,6 +144,17 @@ export interface ServerExecutorOptions {
   domains?: Record<string, boolean>
 }
 
+export interface ServerToolCallMeta {
+  confirmToken?: string
+  requestId?: string
+  generation?: string
+  replayOnly?: boolean
+  agentKey?: string
+  clientId?: string
+  capabilities?: string[]
+  planFingerprint?: string
+}
+
 /**
  * 初始化服务端执行器：注入 PocketBaseAdapter（替代浏览器 DexieAdapter）并返回 relay 接线接口。
  * 由 `scripts/serve.mjs` 在 `WORKHUB_SERVER_EXECUTOR=1` 时调用；bundle 外不经任何 storage 路径。
@@ -202,13 +165,15 @@ export interface ServerExecutorOptions {
  * - 中/高风险写工具：无票先 preview（confirmFlow 共享闸门），带票（relay 已核销）才真正执行。
  */
 export function initServerExecutor(opts: ServerExecutorOptions): {
-  listTools: () => ReturnType<typeof serverToolsList>
-  callTool: (name: string, input: unknown, meta?: { confirmToken?: string; requestId?: string; generation?: string; replayOnly?: boolean; agentKey?: string; clientId?: string; capabilities?: string[]; planFingerprint?: string }) => Promise<ServerOpResult>
+  listTools: (principal?: AgentToolPrincipal) => ReturnType<typeof serverToolsList>
+  callTool: (name: string, input: unknown, meta?: ServerToolCallMeta) => Promise<ServerOpResult>
   handles: (name: string) => boolean
   authenticate: (credential: {kind:'agent';token:string}|{kind:'shared-transition'}) => Promise<Record<string, unknown>>
 } {
-  const pbAdapter = createPocketBaseAdapter(opts.pb)
-  const agentAuthAdapter = createPocketBaseAdapter({ baseUrl: opts.pb.baseUrl })
+  const domains = opts.domains ?? {}
+  const pbAdapter = createPocketBaseAdapter({ ...opts.pb, writeDomains: domains })
+  const agentPb = { baseUrl: opts.pb.baseUrl, writeDomains: domains }
+  const agentAdapter = createPocketBaseAdapter(agentPb)
   const context = new AsyncLocalStorage<{ adapter: StorageAdapter; events: { type: keyof AppEvent; payload: unknown; occurredAt: number }[] }>()
   setStorageAdapter({
     commandMode: true,
@@ -224,8 +189,6 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
     current.events.push({ type, payload, occurredAt: Date.now() })
     return true
   })
-  const domains = opts.domains ?? {}
-
   /** 服务端白名单闸门：域开关（与浏览器 settings.ai.domains 相互独立） */
   function domainAllowed(name: string): boolean {
     const domain = TOOL_DOMAIN[name]
@@ -234,27 +197,61 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
   }
 
   return {
-    listTools: () => serverToolsList(domains),
+    listTools: principal => serverToolsList(domains, principal),
     authenticate: async credential => credential.kind === 'agent'
-      ? agentAuthAdapter.personal('agents/verify', credential)
+      ? agentAdapter.personal('agents/verify', credential)
       : pbAdapter.personal('agents/verify', credential),
     handles: (name: string) =>
-      isRetiredHabitTool(name) || ((Object.hasOwn(SERVER_READ_TOOLS, name) || Object.hasOwn(AGENT_TOOLS, name)) && domainAllowed(name)),
+      isRetiredHabitTool(name) || ((PERSONAL_TOOL_MAP.has(name) || Object.hasOwn(AGENT_TOOLS, name)) && domainAllowed(name)),
     callTool: async (name, input, meta) => {
       if(meta?.clientId && meta.clientId!=='shared-transition' && !meta.agentKey)
         return {ok:false,error:'UNAUTHORIZED: 独立 Agent 请求缺少 PB 权威校验凭据'}
-      // PB 环境是部署白名单权威；这个请求头只用于进一步收窄，独立 Agent 与共享过渡都携带它。
-      let requestAdapter = meta?.agentKey
-        ? createPocketBaseAdapter({ ...opts.pb, agentKey: meta.agentKey, agentCapabilities: meta.capabilities, writeDomains: domains })
-        : createPocketBaseAdapter({ ...opts.pb, writeDomains: domains })
       const personal = PERSONAL_TOOL_MAP.get(name)
-      if (!personal && input && typeof input === 'object') { const clean = { ...(input as Record<string,unknown>) };delete clean.requestId;delete clean.generation;delete clean.confirmToken;input=clean }
+      if (personal) {
+        try {
+          if (!domainAllowed(name)) throw new Error('FORBIDDEN: 服务端 read 域未开放')
+          const adapter = meta?.agentKey ? agentAdapter : pbAdapter
+          const d = personal.schema.parse(input) as Record<string, unknown>
+          if (personal.kind === 'query') {
+            return { ok: true, data: await adapter.personal('personal/query', { name, input: d }, undefined, meta?.agentKey) }
+          }
+          if (personal.kind === 'cancel') {
+            return { ok: true, data: await adapter.personal('personal/cancel', d, undefined, meta?.agentKey) }
+          }
+          if (personal.kind === 'preview') {
+            const data = await adapter.personal('personal/preview', { ...d, kind: personal.action }, undefined, meta?.agentKey)
+            if (data.preview) {
+              const args = { requestId: d.requestId, generation: d.generation, previewId: data.previewId }
+              data.confirmHint = {
+                tool: 'confirm_preview',
+                args: { tool: COMMIT_OPERATION, args, requestId: d.requestId, generation: d.generation, planFingerprint: data.planFingerprint },
+                note: '按预览风险说明整组影响。用户确认后取票，携原提交参数和 confirmToken 调用 commit_operation。',
+              }
+            }
+            return { ok: true, data }
+          }
+          const replayOnly = !meta?.confirmToken || meta.replayOnly === true
+          const headers = replayOnly ? undefined : { 'X-Workhub-Plan': meta.planFingerprint || '' }
+          return { ok: true, data: await adapter.personal('personal/commit', { ...d, replayOnly }, headers, meta?.agentKey) }
+        } catch (e) { return { ok: false, error: (e as Error).message } }
+      }
+      if (input && typeof input === 'object') {
+        const clean = { ...(input as Record<string, unknown>) }
+        delete clean.requestId
+        delete clean.generation
+        delete clean.confirmToken
+        input = clean
+      }
+      // 兼容写入需要一个请求内的适配器编排计划；共享过渡复用已建立的拥有者连接。
+      const legacyAdapter = () => meta?.agentKey
+        ? createPocketBaseAdapter({ ...agentPb, agentKey: meta.agentKey, agentCapabilities: meta.capabilities })
+        : pbAdapter
       if (isRetiredHabitTool(name)) {
         // 已提交回执是历史事实；退役不能让响应丢失的旧客户端误判为尚未执行。
         // 旧预览和新请求一律拒绝，绝不沿用其待提交计划继续写入。
         if (meta?.requestId && meta.generation) {
           try {
-            const prior = await requestAdapter.transport.lookup(meta.requestId, meta.generation, { tool: name, input })
+            const prior = await legacyAdapter().transport.lookup(meta.requestId, meta.generation, { tool: name, input })
             if (prior.committed && prior.receipt) {
               const receipt = prior.receipt
               const result = receipt.result as ServerOpResult
@@ -263,33 +260,6 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
           } catch (e) { return { ok: false, error: (e as Error).message } }
         }
         return { ok: false, error: RETIRED_FEATURE_MESSAGE }
-      }
-      if (personal) {
-        // 旧工具已按自身业务域闸门授权其既有关联副作用；复合工具才逐项按部署域收窄。
-        requestAdapter=createPocketBaseAdapter({...opts.pb,...(meta?.agentKey?{agentKey:meta.agentKey}:{}),writeDomains:domains})
-        try {
-          if (!domainAllowed(name)) throw new Error('FORBIDDEN: 服务端 read 域未开放')
-          const d = personal.schema.parse(input) as Record<string, unknown>
-          if (personal.kind === 'query') return { ok: true, data: await requestAdapter.personal('personal/query', { name, input: d }) }
-          if (personal.kind === 'cancel') return {ok:true,data:await requestAdapter.personal('personal/cancel',d)}
-          if (personal.kind === 'preview') {
-            const data = await requestAdapter.personal('personal/preview', { ...d, kind: name.slice(8) })
-            if (data.preview) {
-              const commitName = 'commit_' + name.slice(8)
-              const args = { requestId: d.requestId, generation: d.generation, previewId: data.previewId }
-              data.confirmHint = { tool: 'confirm_preview', args: { tool: commitName, args, requestId: d.requestId, generation: d.generation, planFingerprint: data.planFingerprint }, note: '向用户转述整组影响，确认后取票，再按上述提交参数加 confirmToken 调用提交工具。' }
-            }
-            return { ok: true, data }
-          }
-          // 无票时只核对既有回执；票据失效不可创建新事实。
-          if (!meta?.confirmToken || meta.replayOnly) {
-            const lookup = await requestAdapter.personal('personal/query', { name: 'get_operation', input: { requestId: d.requestId, generation: d.generation } })
-            const items = lookup.items as Array<Record<string, unknown>>
-            if (items[0]?.status === 'committed') return { ok: true, data: items[0].receipt as Record<string, unknown> }
-            throw new Error('CONFIRMATION_REQUIRED: 请按具体预览的 confirmHint 取得有效票据')
-          }
-          return { ok: true, data: await requestAdapter.personal('personal/commit', d, { 'X-Workhub-Plan': meta.planFingerprint || '' }) }
-        } catch (e) { return { ok: false, error: (e as Error).message } }
       }
       if (!domainAllowed(name)) {
         return {
@@ -301,11 +271,11 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
       const capabilities = Array.isArray(meta?.capabilities)
         ? meta.capabilities
         : meta?.clientId && meta.clientId!=='shared-transition' ? [] : ['*']
-      const readable: Record<string,string> = { getCustomer:'crm',listTransactions:'fin',listTodos:'todo',listLedgers:'fin',listHabits:'habit',listProjects:'project',listNotes:'note',listNoteFolders:'note',listLinks:'link' }
       if (isRead && !capabilities.includes('*')) {
-        const domain = readable[name] || (name === 'resolveEntity' ? ({ customer:'crm',project:'project',todo:'todo',ledger:'fin',habit:'habit',note:'note',noteFolder:'note' } as Record<string,string>)[String((input as Record<string,unknown>)?.type)] : '')
-        if (!domain || !capabilities.includes(domain+':read')) return {ok:false,error:'FORBIDDEN: 缺少读取能力'}
+        const domain = legacyReadDomain(name, String((input as Record<string, unknown>)?.type))
+        if (!domain || !capabilities.includes(domain + ':read')) return { ok: false, error: 'FORBIDDEN: 缺少读取能力' }
       }
+      const requestAdapter = legacyAdapter()
 
       if (isRead) {
         try {

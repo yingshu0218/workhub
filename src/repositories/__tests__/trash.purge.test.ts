@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
-import { deleteCustomerCascade, deleteHabitCascade } from '@/repositories'
+import { deleteCustomerCascade } from '@/repositories'
 import {
   listTrash,
   purgeAllTrash,
@@ -168,6 +168,9 @@ describe('永久删除：清空回收站', () => {
       crossModuleSync: false,
       createdAt: 1,
       ...meta(),
+      deleted: 1,
+      deletedAt: 2,
+      trashSnapshot: { children: [{ table: 'habitLogs', id: 'hl1' }], links: [] },
     } as never)
     await db.habitLogs.put({
       id: 'hl1',
@@ -175,6 +178,8 @@ describe('永久删除：清空回收站', () => {
       date: '2026-10-23',
       completedAt: 1,
       ...meta(),
+      deleted: 1,
+      deletedAt: 2,
     } as never)
     await db.todos.put({
       id: 'td-alive',
@@ -187,7 +192,6 @@ describe('永久删除：清空回收站', () => {
       ...meta(),
     } as never)
     await deleteCustomerCascade('c1')
-    await deleteHabitCascade('h1')
 
     const before = await listTrash()
     expect(before.length).toBe(3) // 客户 + 习惯 + 打卡；经历保持存活

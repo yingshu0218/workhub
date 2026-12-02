@@ -287,11 +287,8 @@ describe('P1 第 7 步 E2E 主干验收（§9.8）', () => {
     expect(todoRes.ok, todoRes.text).toBe(true)
     const todoId = (todoRes.data as { todoId: string }).todoId
 
-    /* 10. 查待办列表确认存在 */
-    const todos = await mcp.callTool('listTodos', { customerId })
-    const todoEnv = todos.data as ReadEnvelope<{ id: string; title: string }>
-    expect(todoEnv.items.map((t) => t.id)).toContain(todoId)
-    expect(todoEnv.items.find((t) => t.id === todoId)?.title).toBe('周五回访王五')
+    // 兼容桥在这个夹具里写入 IndexedDB，权威 query_tasks 由个人协议测试覆盖。
+    expect(await db.todos.get(todoId)).toMatchObject({ title: '周五回访王五', customerId, priority: 'high' })
   }, 40_000)
 
   /* ================= 补强断言 ①：relay 路径 vs 手工路径 ================= */
@@ -500,7 +497,7 @@ describe('P1 第 7 步 E2E 主干验收（§9.8）', () => {
     await db.habits.put({
       id: habitId,
       name: '晨跑',
-      icon: 'directions_run',
+      icon: 'work',
       color: '#111',
       category: '健康',
       schedule: '每日',
@@ -521,6 +518,6 @@ describe('P1 第 7 步 E2E 主干验收（§9.8）', () => {
     expect(first.text).toContain('FEATURE_RETIRED')
     expect(second.text).toContain('FEATURE_RETIRED')
     expect(await db.habitLogs.count()).toBe(0)
-    expect(captured.filter((e) => e.event === 'habit:checked')).toHaveLength(0)
+    expect(captured).toHaveLength(0)
   }, 30_000)
 })

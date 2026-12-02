@@ -10,47 +10,40 @@
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `view` | enum(relations / history / effects) | 否 | — |  |
 | `generation` | string | 否 | — |  |
 | `cursor` | string | 否 | — |  |
 | `limit` | number | 否 | — |  |
-| `id` | string | 否 | — |  |
-| `operationId` | string | 否 | — |  |
-| `requestId` | string | 否 | — |  |
-| `query` | string | 否 | — |  |
-| `identity` | string | 否 | — |  |
-| `table` | enum(activities / customers / projects / todos / transactions / notes / attachments) | 否 | — |  |
-| `contactId` | string | 否 | — |  |
-| `topicId` | string | 否 | — |  |
-| `category` | string | 否 | — |  |
-| `sourceType` | enum(activity / task_change / legacy_finance) | 否 | — |  |
-| `q` | string | 否 | — |  |
-| `from` | anyOf | 否 | — |  |
-| `to` | anyOf | 否 | — |  |
-| `timeZone` | string | 否 | — |  |
-| `referenceAt` | number | 否 | — |  |
-| `status` | string | 否 | — |  |
-| `type` | enum(income / expense) | 否 | — |  |
-| `ledgerId` | string | 否 | — |  |
-| `due` | enum(undated / today / overdue / all) | 否 | — |  |
-| `depth` | number | 否 | — |  |
-| `includeSource` | boolean | 否 | — |  |
-| `sourceOffset` | number | 否 | — |  |
-| `sourceLimit` | number | 否 | — |  |
+| `table` | enum(activities / customers / projects / todos / transactions / notes / attachments) | 是 | — |  |
+| `id` | string | 是 | — |  |
+| `view` | enum(relations / history) | 否 | — |  |
 | `fields` | array | 否 | — |  |
 | `bodyOffset` | number | 否 | — |  |
 | `bodyLimit` | number | 否 | — |  |
+| `includeSource` | boolean | 否 | — |  |
+| `sourceOffset` | number | 否 | — |  |
+| `sourceLimit` | number | 否 | — |  |
 | `revision` | number | 否 | — |  |
 
 ## 参数使用说明
 
-默认笔记列表/投影不含正文。读取笔记正文需 fields:["markdown"]；单次 bodyLimit 最大 4000。续读时带 generation、revision、bodyOffset。view 可为 relations 或 history，分页沿用 nextCursor。
+活动使用 table:"activities"，id 支持当前活动 ID 和已映射历史来源 ID。fields:["summary"] 读活动摘要，fields:["markdown"] 读笔记正文。单次 bodyLimit 最大 4000 字符，续读传 bodyOffset 和原 generation、revision。活动来源需 source:read 和 includeSource:true，按 sourceLimit/sourceOffset 单独续读。view 为 relations 或 history 时，分页沿用 nextCursor。
 
 ## 请求上下文与权限
 
 只读请求按当前凭据的授权范围执行。分页或分段续读沿用响应给出的 generation、revision、watermark、nextCursor 等原上下文；上下文失效时重新查询。 工具目录只描述可发现能力；服务端会按 Agent 凭据能力、部署白名单、数据世代和客户端身份逐请求授权。工具可见不代表调用获准。
 
 ## MCP 入参示例
+
+### 读取活动原始来源（需要 source:read）
+
+```json
+{
+  "table": "activities",
+  "id": "<已核实的活动ID>",
+  "includeSource": true,
+  "sourceLimit": 2000
+}
+```
 
 ### 读取笔记正文首段
 
@@ -101,7 +94,7 @@ table 与 id 仅限凭据可读的活动、联系人、事项、待办、收支�
 
 ## 确认流程
 
-低风险：可直接调用。远程写操作仍须使用稳定 requestId/generation；结果未知先查询原回执再决定是否重试。
+只读查询可直接调用。
 
 ---
 _本文件由 `scripts/gen-skills.mjs` 从 `src/agent/skillSource.ts`（agentOps zod schema）自动生成，请勿手改。_

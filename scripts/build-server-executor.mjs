@@ -12,11 +12,12 @@
  */
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const outDir = join(root, 'dist-server')
+const outfile = join(outDir, 'server-executor.mjs')
 const entry = join(root, 'src/agent/serverReads.ts')
 
 // ⚠️ 服务端 bundle 禁带 Dexie：storage/index.ts 的兜底动态 import('./browser') 会被
@@ -57,7 +58,7 @@ const result = await build({
   format: 'esm',
   platform: 'node',
   target: 'node20',
-  outfile: join(outDir, 'server-executor.mjs'),
+  outfile,
   plugins: [noBrowserInServerBundle, aliasPlugin],
   // 外部化确保没有意外拖入 node 专属模块（预期依赖：zod/dayjs，全部 bundle）
   external: [],
@@ -80,5 +81,5 @@ writeFileSync(
   ),
 )
 
-const sizeKb = Math.round((result.metafile.outputs['server-executor.mjs']?.bytes ?? 0) / 102.4) / 10
-process.stderr.write(`[build:server] dist-server/server-executor.mjs 生成（${sizeKb} KB）\n`)
+const bytes = statSync(outfile).size
+process.stderr.write(`[build:server] dist-server/server-executor.mjs 生成（${(bytes / 1024).toFixed(1)} KiB，${bytes} 字节）\n`)

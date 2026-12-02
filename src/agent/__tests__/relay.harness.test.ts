@@ -31,7 +31,10 @@ const seen: string[] = []
 
 function reply(): Record<string, unknown> {
   if (browserBehaviour === 'fail') return { ok: false, error: '页面侧明确报错' }
-  if (browserBehaviour === 'tools') return { ok: true, data: { tools: [{ name: 'x_tool', risk: 'low', domain: 'x' }] } }
+  if (browserBehaviour === 'tools') return { ok: true, data: { tools: [
+    { name: 'x_tool', risk: 'low', domain: 'x' },
+    { name: 'listTodos' }, { name: 'get_activity' }, { name: 'commit_capture' }, { name: 'habit_checkin' },
+  ] } }
   return { ok: true, data: { v: 'payload' } }
 }
 
@@ -124,10 +127,19 @@ describe('relay 真机回归（E2E 暴露的三处缺陷）', () => {
     // 信封错位（直接 r.tools）时这里会是空数组，不报错但静默丢光全部工具 —— 必须断言条数
     // relay 会在页面清单之外**追加内置的 confirm_preview**（中风险确认取票入口），故按名字断言。
     const names = r.result.tools.map((t) => t.name)
-    expect(names).toContain('x_tool')
-    expect(r.result.tools.find((t) => t.name === 'x_tool')).toMatchObject({
-      annotations: { risk: 'low', domain: 'x' },
-    })
+    expect(names).toEqual(['x_tool', 'confirm_preview'])
+    expect(r.result.tools.find((t) => t.name === 'x_tool')?.annotations).toEqual({ risk: 'low', domain: 'x' })
+  })
+
+  it('已连线的旧页面不会收到已退役的 MCP 调用', async () => {
+    browserBehaviour = 'ok-data'
+    const before = seen.length
+    for (const name of ['listTodos', 'get_activity', 'commit_capture', 'habit_checkin']) {
+      const r = await call('tools/call', { name, arguments: {} }, 207)
+      expect(r.result.isError).toBe(true)
+      expect(r.result.content[0].text).toMatch(/TOOL_RETIRED|FEATURE_RETIRED/)
+    }
+    expect(seen).toHaveLength(before)
   })
 
   it('④ ping 不依赖浏览器，仍即时应答（链路区分「要唤醒页面」与「纯协议」）', async () => {

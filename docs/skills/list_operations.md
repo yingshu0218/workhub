@@ -10,37 +10,10 @@
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `view` | enum(relations / history / effects) | 否 | — |  |
 | `generation` | string | 否 | — |  |
 | `cursor` | string | 否 | — |  |
 | `limit` | number | 否 | — |  |
-| `id` | string | 否 | — |  |
-| `operationId` | string | 否 | — |  |
-| `requestId` | string | 否 | — |  |
-| `query` | string | 否 | — |  |
-| `identity` | string | 否 | — |  |
-| `table` | enum(activities / customers / projects / todos / transactions / notes / attachments) | 否 | — |  |
-| `contactId` | string | 否 | — |  |
-| `topicId` | string | 否 | — |  |
-| `category` | string | 否 | — |  |
-| `sourceType` | enum(activity / task_change / legacy_finance) | 否 | — |  |
-| `q` | string | 否 | — |  |
-| `from` | anyOf | 否 | — |  |
-| `to` | anyOf | 否 | — |  |
-| `timeZone` | string | 否 | — |  |
-| `referenceAt` | number | 否 | — |  |
-| `status` | string | 否 | — |  |
-| `type` | enum(income / expense) | 否 | — |  |
-| `ledgerId` | string | 否 | — |  |
-| `due` | enum(undated / today / overdue / all) | 否 | — |  |
-| `depth` | number | 否 | — |  |
-| `includeSource` | boolean | 否 | — |  |
-| `sourceOffset` | number | 否 | — |  |
-| `sourceLimit` | number | 否 | — |  |
-| `fields` | array | 否 | — |  |
-| `bodyOffset` | number | 否 | — |  |
-| `bodyLimit` | number | 否 | — |  |
-| `revision` | number | 否 | — |  |
+| `status` | enum(awaiting_confirmation / committed / cancelled / expired) | 否 | — |  |
 
 ## 参数使用说明
 
@@ -85,7 +58,7 @@ Agent 只见当前客户端操作；拥有者可查看工作区操作。响应�
 
 ## 确认流程
 
-低风险：可直接调用。远程写操作仍须使用稳定 requestId/generation；结果未知先查询原回执再决定是否重试。
+只读查询可直接调用。
 
 ---
 _本文件由 `scripts/gen-skills.mjs` 从 `src/agent/skillSource.ts`（agentOps zod schema）自动生成，请勿手改。_

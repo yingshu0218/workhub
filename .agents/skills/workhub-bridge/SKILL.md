@@ -7,42 +7,22 @@ description: 通过 MCP 操作「寻鸽工作台」的个人数据。适用于�
 
 # 寻鸽工作台 · Agent 桥
 
-## 权威数据与连接方式
+## 连接与权限
 
-远程 MCP 请求由站点 Relay 转发到 PocketBase 服务端执行。VPS 上 PocketBase 中的个人数据是权威；客户端有界镜像是缓存，草稿是尚未提交的本机内容。标准接入是 Streamable HTTP：使用配对响应的 `url` 和 `Authorization: Bearer <token>`，不要求本机仓库、打开网页或浏览器在线。
+使用配对响应的 URL 和 `Authorization: Bearer <token>` 连接标准 MCP Streamable HTTP。PocketBase 是权威数据源。配对码由拥有者在「设置 → Agent 接入」生成，十分钟内可兑换一次。长期凭据存进客户端的安全凭据库。
 
-业务工具名和公共参数以当次 `tools/list` 为准；生成目录 `docs/skills/README.md` 是离线说明快照。当前目录/快照不授予权限，也不代表某个调用会被允许。运行期可见项受部署配置影响，每次调用还会按独立凭据能力、数据域和世代重新校验；若出现 `FORBIDDEN`，不要换参数规避权限。
+先刷新 `tools/list`。独立接入只发现当前能力和部署域允许的工具，具体参数与计划仍要通过服务端校验。仓库的 `docs/skills/README.md` 是离线工具说明。旧共享桥只用于既有兼容连接，新客户端用各自的配对凭据。
 
-## 独立授权
+## 写入、确认与重试
 
-拥有者在「设置 → Agent 接入」按客户端名称生成十分钟有效的一次性配对码，并设定该客户端的读取/写入能力。Agent 向 `/relay/agent/pair/redeem` 兑换后只持有自己的长期凭据；服务端只保存凭据散列，拥有者可单独撤销该客户端。长期 token 只放在 MCP 客户端的安全凭据存储中，不写聊天、日志或项目配置。
+低风险旧式写入须带稳定 `requestId` 和原 `generation`。普通中高风险工具首次调用返回预览，可由服务补齐上下文。个人命令按动作选 `preview_*`，发送 `{ requestId, generation, input }`，之后统一使用 `commit_operation`。
 
-清单是发现信息，不是权限判决：工具可能出现在 `tools/list`，但当前凭据没有对应域的读取或写入能力。只使用用户已授权的业务范围；需要更多权限时让拥有者调整该客户端授权。
+按预览返回的 `risk` 和 `changes` 说明该次操作的影响。永久清理须明确告知不可恢复。取得用户确认后，原样把 `confirmHint.args` 交给 `confirm_preview`，再以原参数携 `confirmToken` 提交。确认票有效五分钟，只可使用一次，并绑定原计划及客户端。
 
-## 稳定请求与重试
+结果未知时保持原客户端、参数、请求标识和世代。个人命令可凭原 `requestId`、`generation`、`previewId` 重试 `commit_operation` 核对已提交回执。持有 `operation:read` 时也可用 `get_operation`。改变意图须另定请求标识并预览。原客户端可用 `cancel_operation` 撤回自己的待确认预览，撤销已提交变更使用 `preview_undo`。
 
-低风险旧式写工具首次直写前必须提供稳定的 `requestId` 和当前 `generation`。中/高风险工具首次预览若缺少这两项，服务端可以补齐并返回实际值；个人助手 `preview_*` 则须按 schema 显式提供。后续确认、回执查询和重试都沿用原客户端、参数、requestId 与 generation；不要换 requestId 重录。改变意图必须用新 requestId 和新预览。不同 Agent 凭据之间不能互相重试、读取或撤回彼此的待确认操作。
+## 查询与续读
 
-## 写入与确认
+先用授权查询核实实体 ID。候选不唯一时向用户确认。`query_tasks` 支持直接归属、关联、优先级和状态筛选，`status:"all"` 覆盖各状态。活动详情用 `get_record` 指定 `table:"activities"`，笔记正文通过 `fields:["markdown"]` 显式读取。活动来源另需 `source:read`，显式传 `includeSource:true`。
 
-普通中/高风险工具：以最终参数调用一次，先读取预览；把预览的变更与影响转述给用户并取得明确确认；然后按预览返回的 `confirmHint.args` 原样调用 `confirm_preview`，最后用原参数和返回的 `confirmToken` 重试原工具。不要自己重建 hint 或修改参数。确认票据五分钟有效、只能使用一次，并绑定工具、参数、请求世代、客户端与具体计划。
-
-个人助手命令采用显式两阶段工具：`preview_capture`、`preview_amend`、`preview_undo`、`preview_merge`、`preview_delete`、`preview_purge`。先用对应 preview 工具提交 `{ requestId, generation, input }`，查看整组 `changes`、影响和风险；用户确认后，按返回的 `confirmHint.args` 调用 `confirm_preview`，再调用对应 `commit_*`，携带相同的 requestId/generation、预览里的 previewId 和 confirmToken。preview 会保存一条待确认操作，但不提交业务事实。参数、请求标识、generation 或客户端改变时，旧票/旧预览不能复用。
-
-`cancel_operation` 只可由发起该待确认操作的同一客户端凭据，携原 requestId 和 generation 撤回；拥有者网页不能代 Agent 撤回。已提交操作不能取消；如要撤销已提交变更，应预览并确认 `undo`。
-
-## 读取正文与历史
-
-常规列表与搜索只返回白名单投影，不把笔记正文、原始来源或全量关系自动塞进上下文。个人助手查询默认每页最多 50 条；读取 `get_record` 时，`table` 与 `id` 指定记录。要读笔记正文，传 `fields: ["markdown"]`；`bodyLimit` 单次最多 4000 字符。续读要带原查询返回的 `generation`、记录 `revision` 和 `bodyOffset`，并沿用同一记录版本。正文并不扩大可读权限。
-
-记录操作历史：用 `get_record` 配 `view: "history"`；查看关联用 `view: "relations"`；待确认/已提交操作回执用 `get_operation` 或 `list_operations`，需要副作用明细时使用 `view: "effects"`。分页读回执或历史时沿用 `nextCursor` 和相同筛选；数据水位变化、世代变化或客户端不匹配时按错误提示重新查询。活动原始来源须额外具备 `source:read` 能力并显式请求；不要将来源或其他字段越权补读。
-
-旧式列表/搜索同样有条数上限，超限会返回 `truncated: true`。看到截断或 `nextCursor` 时，结果不完整；应缩小范围或按原查询续读，不要把当前页当作全部记录。
-
-## 实体与退役能力
-
-人名、公司名、项目、待办和账本等文字线索先用相应查询或 `resolveEntity` 核对；候选不唯一就询问用户，不能猜 id。旧习惯数据只保留有界只读核对；习惯创建、编辑、打卡及奖杯能力已退役。删除/清理以实际预览的影响清单为准，完成后如实转述 `sideEffects` 或提交回执。
-
-## 旧浏览器桥兼容
-
-旧共享浏览器桥仅作为兼容路径保留，仍依赖拥有者已登录且浏览器页面在线；它不是新 Agent 的授权或数据权威路径。新接入使用后台独立配对凭据和标准 HTTP MCP，不要把共享旧 token 当成独立凭据的替代品。
+按返回的 `nextCursor` 与原筛选续页。正文段落复用 generation、revision 和 `bodyOffset`，来源复用 `sourceOffset`。有 `operation:read` 时可用 `get_record(view:"history")` 查修改历史，或用 `get_operation(view:"effects")` 查授权影响。习惯保留 `listHabits` 历史读取，需要已有 `habit:read`。

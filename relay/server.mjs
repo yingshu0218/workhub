@@ -23,6 +23,29 @@ const PREVIEW_TTL_MS = 5 * 60 * 1000
 
 /** 内置取票工具名（票据只能由 relay 签发） */
 const CONFIRM_TOOL = 'confirm_preview'
+const replacedToolNames = new Map([
+  ['listTodos', 'query_tasks'],
+  ['get_activity', 'get_record，并设置 table 为 activities'],
+  ...['capture', 'amend', 'undo', 'merge', 'delete', 'purge'].map(action => ['commit_' + action, 'commit_operation']),
+])
+const confirmToolDefinition = {
+  name: CONFIRM_TOOL,
+  description: '向用户说明具体计划及风险并取得明确确认后，原样传入预览返回的 confirmHint.args，获取五分钟内有效的一次性 confirmToken。',
+  risk: 'low',
+  domain: 'read',
+  readOnlyHint: false,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      tool: { type: 'string', description: '预览指定的提交工具' },
+      requestId: { type: 'string' },
+      generation: { type: 'string' },
+      planFingerprint: { type: 'string' },
+      args: { type: 'object', description: '与该次预览完全一致的入参' },
+    },
+    required: ['tool', 'args'],
+  },
+}
 
 /**
  * 把一次已校验的 upgrade 请求建成 WebSocket 连接（复用 ws-server 的握手/解帧实现）。
@@ -46,13 +69,9 @@ import { WsConnection } from './ws-server.mjs'
  *   ⚠️ 回调必须自己做校验（serve.mjs 用 PB auth-refresh），relay 不 import 业务代码。
  * @param {(req: import('node:http').IncomingMessage, details: {code: string}) => Promise<{token: string, credentialId: string, name?: string}>} [opts.redeemAgentCredential]
  *   宿主注入：短码兑换独立 Agent 凭据；该路径没有共享 token 回退。
- * @param {{ listTools: ()=>Array, callTool: (name:string, args:unknown)=>Promise<{ok:boolean,data?:object,error?:string}>, handles: (name:string)=>boolean }} [opts.serverExecutor]
- *   内置服务端执行器（agentOps 服务端化 P2，只读）：命中 `handles(name)` 的工具在 relay
- *   进程内直接执行（直读 PB 中心），不经浏览器。路由规则：
- *   - tools/list = 服务端工具 ∪ 浏览器工具 ∪ confirm_preview（重名时服务端版优先并标注 executor）；
- *   - 浏览器离线时：有服务端工具就照常返回清单（不再整体 -32001），只有浏览器工具缺失这一事实
- *     由工具调用时的回落错误体现；
- *   - tools/call：服务端工具本地执行，其余回落浏览器桥（浏览器离线 → 原有可操作错误）。
+ * @param {{ listTools: (principal?:object)=>Array, callTool: (name:string, args:unknown)=>Promise<{ok:boolean,data?:object,error?:string}>, handles: (name:string)=>boolean }} [opts.serverExecutor]
+ *   命中 `handles(name)` 的工具由服务端执行器转交 PB。独立凭据只发现和使用服务端工具，
+ *   有可确认写入时返回取票工具。共享兼容会合并仍可用的浏览器工具，重名由服务端优先执行。
  * @returns {RelayHandle}
  */
 export function createRelay({
@@ -180,16 +199,21 @@ export function createRelay({
     // 无服务端工具且浏览器离线 → listTools 内显式抛错转 -32001（与既有口径一致）。
     isBrowserOnline,
     listTools: async (principal) => {
-      const fromBrowser = () => requestFromBrowser({ kind: 'tools/list' }).then((r) => r.data?.tools ?? [])
-      // 服务端工具（P2）：已按服务端白名单过滤；浏览器工具与之按名字去重（重名服务端版优先）
-      const serverTools = serverExecutor
-        ? serverExecutor.listTools().map((t) => ({ ...t, executor: 'server' }))
-        : []
-      const serverNames = new Set(serverTools.map((t) => t.name))
+      const serverTools = serverExecutor?.listTools(principal) ?? []
+      if (principal?.agentKey) {
+        // 空清单也是已核验凭据的有效结果；独立 Agent 不访问兼容浏览器连接。
+        return serverTools.some(tool => tool.risk === 'medium' || tool.risk === 'high')
+          ? [...serverTools, confirmToolDefinition]
+          : serverTools
+      }
       let browserTools = []
-      if (isBrowserOnline() && !principal?.agentKey) {
+      if (isBrowserOnline()) {
         try {
-          browserTools = (await fromBrowser()).filter((t) => !serverNames.has(t.name))
+          const serverNames = new Set(serverTools.map((t) => t.name))
+          const response = await requestFromBrowser({ kind: 'tools/list' })
+          // 旧页面仍在线时，避免它继续发布本版已移除的入口。
+          browserTools = (response.data?.tools ?? []).filter(t =>
+            !serverNames.has(t.name) && !replacedToolNames.has(t.name) && !t.name.startsWith('habit_'))
         } catch {
           // 浏览器在线但清单拉取失败（超时等）：降级为只返回服务端工具，不让整次清单失败
           browserTools = []
@@ -200,29 +224,11 @@ export function createRelay({
       if (!isBrowserOnline() && serverTools.length === 0) {
         throw new Error('寻鸽工作台未连接 relay（请确保应用已打开且已启用 AI 桥）')
       }
-      return [
-        ...serverTools,
-        ...browserTools,
-        {
-          name: CONFIRM_TOOL,
-          description:
-            '中/高风险操作确认取票（relay 内置）：先预览并向用户说明影响，取得用户明确确认后，按预览实际返回的 confirmHint.args 原样调用本工具取得一次性 confirmToken，再以原参数重试工具；不要重建或修改 hint。',
-          risk: 'low',
-          domain: 'read',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              tool: { type: 'string', description: '要执行的中/高风险工具名' },
-              requestId: { type: 'string' }, generation: { type: 'string' },
-              planFingerprint: { type: 'string' },
-              args: { type: 'object', description: '与该次预览完全一致的入参' },
-            },
-            required: ['tool', 'args'],
-          },
-        },
-      ]
+      return [...serverTools, ...browserTools, confirmToolDefinition]
     },
     callTool: (name, toolArgs, meta) => {
+      const replacement = replacedToolNames.get(name)
+      if (replacement) return Promise.resolve({ ok: false, error: 'TOOL_RETIRED: 请刷新工具清单并使用 ' + replacement })
       if (name === CONFIRM_TOOL) {
         try {
           return Promise.resolve(confirmPreview(toolArgs,meta))
@@ -238,14 +244,17 @@ export function createRelay({
           .callTool(name, toolArgs, meta)
           .then((r) => {
             if (r.ok && r.data?.preview === true) {
-              const hint=r.data.confirmHint?.args
-              if(hint?.tool?.startsWith('commit_'))rememberPreview(argsHash(hint.tool,hint.args,{...hint,clientId:meta?.clientId}),r.data.planFingerprint)
-              else rememberPreview(argsHash(name, toolArgs, {...r.data,clientId:meta?.clientId}),r.data.planFingerprint)
+              const hint = r.data.confirmHint?.args
+              const key = hint?.tool && hint.args
+                ? argsHash(hint.tool, hint.args, { ...hint, clientId: meta?.clientId })
+                : argsHash(name, toolArgs, { ...r.data, clientId: meta?.clientId })
+              rememberPreview(key, r.data.planFingerprint)
             }
             return r
           })
           .catch((e) => ({ ok: false, error: e?.message ?? String(e) }))
       }
+      if (name.startsWith('habit_')) return Promise.resolve({ ok: false, error: 'FEATURE_RETIRED: 习惯写工具已退役，历史记录可通过 listHabits 查询' })
       if (meta?.replayOnly) return Promise.resolve({ ok: false, error: '票据已失效，请核对原操作或重新确认' })
       if (meta?.agentKey) return Promise.resolve({ok:false,error:'FORBIDDEN: 独立 Agent 凭据只允许受保护的服务端执行路径，不能回退旧浏览器桥'})
       return requestFromBrowser({
@@ -820,14 +829,8 @@ export function createRelay({
       sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
       return
     }
-    // HTTP 无会话：每个请求都自带凭证，因此进来的连接等价于「已 initialize 过」
-    const ctx = { authed: true, accessToken:provided, principal }
-    const once = async (m) => {
-      // initialize 的参数校验在 router 内（accessToken）；HTTP 侧凭证在头上，这里补进参数，
-      // 保证「同一个 token 只能走同一条校验路径」——不在传输层另开一套鉴权。
-      const withToken = m?.method === 'initialize' ? { ...m, params: { ...(m.params ?? {}), accessToken: provided } } : m
-      return router.handle(withToken, ctx)
-    }
+    // 每个 HTTP 请求独立核验 bearer，batch 中的消息沿用本次身份。
+    const once = m => router.handleVerifiedHttp(m, principal)
     if (Array.isArray(msg)) {
       const out = (await Promise.all(msg.map(once))).filter(Boolean)
       if (!out.length) {

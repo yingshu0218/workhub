@@ -1,6 +1,5 @@
-const json=require(__hooks+'/command-core.js').decodePbJson
+const {decodePbJson:json,TABLE_DOMAIN:domains,writePolicyDomain}=require(__hooks+'/command-core.js')
 // 客户端身份来自请求头内的 Agent key；PB 每次按散列复核，撤销与世代变化立即生效。
-const domains={activities:'activity',customers:'crm',projects:'project',todos:'todo',transactions:'fin',ledgers:'fin',notes:'note',attachments:'attachment',links:'link',interactions:'activity',habits:'habit',habitLogs:'habit',todoLists:'todo',noteFolders:'note',projectMilestones:'project',operations:'operation',operation_effects:'operation'}
 const capabilities=['activity','crm','project','todo','fin','note','attachment','link','habit','operation','source'].flatMap(d=>[d+':read',d+':write'])
 exports.capabilities=capabilities
 function commandState(app){return app.findFirstRecordByFilter('command_state','id!=""')}
@@ -74,10 +73,8 @@ exports.agentVerifyOrOwner=e=>{
 }
 exports.can=(p,table,write=false)=>{
   const domain=domains[table]||table
-  // 活动写入仍由 activity:write 能力约束，但部署门延续个人工具既有的 read 域口径；旧部署没有 activity 配置。
-  const policyDomain=domain==='operation'||domain==='activity'?'read':domain
   // 部署白名单只收窄写能力；读工具沿用 SERVER_READ_TOOLS 的 read 域闸门和 credential 能力。
-  if(write&&p.agentDomains&&p.agentDomains[policyDomain]!==true)return false
+  if(write&&p.agentDomains&&p.agentDomains[writePolicyDomain(domain)]!==true)return false
   return p.capabilities.includes('*')||p.capabilities.includes(domain+':'+(write?'write':'read'))
 }
 exports.source=p=>p.capabilities.includes('*')||p.capabilities.includes('source:read')

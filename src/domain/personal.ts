@@ -8,7 +8,12 @@ export function personalRequest(path:string,body:unknown,headers:Record<string,s
 export async function queryPersonal(name:string,input:unknown={}) {
   const session=clientSession(), key=scopedClientKey('query:'+JSON.stringify([name,input]))
   if(session && typeof navigator!=='undefined' && !navigator.onLine){
-    const cached=await db.meta.get(key)
+    let cached=await db.meta.get(key)
+    // 已验证的离线会话仍可读取升级前的活动详情缓存，清理资料时会一并失效。
+    if(!cached && name==='get_record' && input && typeof input==='object' && 'table' in input && input.table==='activities'){
+      const {table: _oldTable, ...legacyInput}=input
+      cached=await db.meta.get(scopedClientKey('query:'+JSON.stringify(['get_activity',legacyInput])))
+    }
     if(cached){requireClientSession(session);return {...cached.value as Record<string,unknown>,cached:true}}
     throw new Error('OFFLINE_CACHE_MISS: 离线缓存没有这项查询，请联网读取')
   }

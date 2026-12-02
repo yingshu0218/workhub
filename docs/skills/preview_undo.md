@@ -51,7 +51,7 @@ input.operationId 指向已提交操作；执行前检查完整 changes 与冲�
 
 ## 实体引用规则
 
-operationId 必须来自当前凭据可读取的 get_operation/list_operations；查询不到不代表可猜测或使用其他客户端的 ID。
+operationId 可从本人提交回执获取，也可来自授权的 get_operation/list_operations。所有撤销变更仍须通过涉及记录的读写授权。
 
 ## 典型说法
 
@@ -59,7 +59,7 @@ operationId 必须来自当前凭据可读取的 get_operation/list_operations�
 
 ## 确认流程
 
-预览工具本身不提交业务事实，但会保存待确认计划。先检查完整 changes/影响，并按返回的 `confirmHint.args` 请求用户确认、取票和调用对应 `commit_*`。
+预览保存待确认计划。按返回的 risk 和 changes 向用户说明影响并取得确认，再原样用 `confirmHint.args` 调用 `confirm_preview` 取票，携票提交 `commit_operation`。
 
 ---
 _本文件由 `scripts/gen-skills.mjs` 从 `src/agent/skillSource.ts`（agentOps zod schema）自动生成，请勿手改。_

@@ -39,7 +39,7 @@ describe('习惯与奖杯退役后的全局订阅', () => {
     }
     const trophy: Trophy = {
       id: 'legacy-trophy', name: '历史专注奖杯', tier: '铜', rarity: '50%',
-      description: '保留原始记录', icon: 'emoji_events', conditionType: 'focus_once_minutes',
+      description: '保留原始记录', icon: 'work', conditionType: 'focus_once_minutes',
       conditionValue: 1, updatedAt: 1, rev: 1, deleted: 0,
     }
     await db.habits.put(habit)
@@ -51,28 +51,19 @@ describe('习惯与奖杯退役后的全局订阅', () => {
     const historicalLogs = await db.habitLogs.toArray()
     const listHabits = vi.spyOn(habitRepo, 'list')
     const listTrophies = vi.spyOn(trophyRepo, 'list')
-    const trophyEvent = vi.fn()
-    const offTrophyEvent = eventBus.on('trophy:unlocked', trophyEvent)
+    dispose = installModuleEffects()
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    useFocusStore.getState().start()
+    vi.setSystemTime(Date.now() + 25 * 60 * 1000)
+    await useFocusStore.getState().finish()
+    eventBus.emit('transaction:created', { transactionId: 'legacy-transaction' })
 
-    try {
-      dispose = installModuleEffects()
-      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
-      useFocusStore.getState().start()
-      vi.setSystemTime(Date.now() + 25 * 60 * 1000)
-      await useFocusStore.getState().finish()
-      eventBus.emit('habit:checked', { habitId: habit.id, date: '2026-11-17' })
-      eventBus.emit('transaction:created', { transactionId: 'legacy-transaction' })
-
-      expect(await db.focusSessions.toArray()).toEqual([expect.objectContaining({ minutes: 25 })])
-      expect(listHabits).not.toHaveBeenCalled()
-      expect(listTrophies).not.toHaveBeenCalled()
-      expect(trophyEvent).not.toHaveBeenCalled()
-      expect(await db.habits.toArray()).toEqual([habit])
-      expect(await db.habitLogs.toArray()).toEqual(historicalLogs)
-      expect(await db.trophies.toArray()).toEqual([trophy])
-    } finally {
-      offTrophyEvent()
-    }
+    expect(await db.focusSessions.toArray()).toEqual([expect.objectContaining({ minutes: 25 })])
+    expect(listHabits).not.toHaveBeenCalled()
+    expect(listTrophies).not.toHaveBeenCalled()
+    expect(await db.habits.toArray()).toEqual([habit])
+    expect(await db.habitLogs.toArray()).toEqual(historicalLogs)
+    expect(await db.trophies.toArray()).toEqual([trophy])
   })
 
   it('外观设置仍实时应用，卸载后停止消费设置广播', async () => {

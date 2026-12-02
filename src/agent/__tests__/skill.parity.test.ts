@@ -10,9 +10,11 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 // bridge 经 @/repositories 拉入 Dexie；node 环境下需假实现（与 bridge.test.ts 同口径）
 import 'fake-indexeddb/auto'
-import { AGENT_TOOLS, listVisibleTools } from '../executor'
+import { AGENT_TOOLS } from '../executor'
 import { ALL_TOOL_SKILLS, WRITE_TOOL_SKILLS, READ_TOOL_SKILLS, TOOL_RISK, TOOL_DOMAIN, TOOL_EVENTS } from '../skillSource'
 import { buildToolsList } from '../bridge'
+import { PERSONAL_TOOL_MAP } from '../personalTools'
+import { serverToolsList } from '../serverReads'
 
 const docsDir = path.resolve(__dirname, '../../../docs/skills')
 const relaySource = readFileSync(path.resolve(__dirname, '../../../relay/mcp-relay.mjs'), 'utf8')
@@ -24,7 +26,7 @@ const supportedProtocolVersions = supportedProtocolSource
 
 describe('工具集同源（实现 ↔ skill 生成源）', () => {
   it('skill 源与 executor 注册表工具名一一对应（无孤儿）', () => {
-    const implNames = Object.keys(AGENT_TOOLS).sort()
+    const implNames = [...new Set([...Object.keys(AGENT_TOOLS), ...PERSONAL_TOOL_MAP.keys()])].sort()
     const skillNames = ALL_TOOL_SKILLS.map((t) => t.name).sort()
     expect(skillNames).toEqual(implNames)
   })
@@ -67,7 +69,7 @@ describe('生成产物与 skill 源一致（防文档漂移）', () => {
       toolCount: number
       protocolVersion: string
       supportedProtocolVersions: string[]
-      tools: { name: string; inputSchema: unknown; annotations: { risk: string; domain: string; readOnly: boolean } }[]
+      tools: { name: string; inputSchema: unknown; annotations: { risk: string; domain: string; readOnlyHint: boolean } }[]
     }
     expect(snapshot.toolCount).toBe(ALL_TOOL_SKILLS.length)
     expect(snapshot.protocolVersion).toBe(protocolVersion)
@@ -76,12 +78,13 @@ describe('生成产物与 skill 源一致（防文档漂移）', () => {
     for (const t of snapshot.tools) {
       expect(t.annotations.risk).toBe(TOOL_RISK[t.name])
       expect(t.annotations.domain).toBe(TOOL_DOMAIN[t.name])
+      expect(t.annotations.readOnlyHint).toBe(Boolean(ALL_TOOL_SKILLS.find(tool => tool.name === t.name)?.readOnly))
       expect(t.inputSchema).toBeTruthy()
     }
   })
 
   it('运行期 tools/list（含白名单）是 skill 源的子集', () => {
-    const visible = new Set(listVisibleTools().map((t) => t.name))
+    const visible = new Set(buildToolsList().map((t) => t.name))
     for (const n of visible) expect(ALL_TOOL_SKILLS.some((t) => t.name === n)).toBe(true)
   })
 
@@ -95,25 +98,30 @@ describe('生成产物与 skill 源一致（防文档漂移）', () => {
    */
   it('运行期 tools/list 的 inputSchema 与 mcp-tools.json 逐字段一致', () => {
     const snapshot = JSON.parse(readFileSync(path.join(docsDir, 'mcp-tools.json'), 'utf8')) as {
-      tools: { name: string; inputSchema: Record<string, unknown> }[]
+      tools: { name: string; description: string; inputSchema: Record<string, unknown>; annotations: { risk: string; domain: string; readOnlyHint: boolean } }[]
     }
-    const snapMap = new Map(snapshot.tools.map((t) => [t.name, t.inputSchema]))
+    const snapMap = new Map(snapshot.tools.map((t) => [t.name, t]))
     // 走运行期同一个构造函数（bridge.buildToolsList），避免测试自造第二份映射
     const live = buildToolsList()
-    expect(live.length).toBe(snapshot.tools.length)
     for (const t of live) {
       expect(snapMap.get(t.name), `快照缺少 ${t.name}`).toBeTruthy()
       // JSON 往返一次消除键序差异后做深度比较
       expect(JSON.parse(JSON.stringify(t.inputSchema)), `${t.name} 的 inputSchema 与快照不一致`).toEqual(
-        snapMap.get(t.name),
+        snapMap.get(t.name)?.inputSchema,
       )
+    }
+    const server = serverToolsList(Object.fromEntries(snapshot.tools.map(t => [t.annotations.domain, true])))
+    expect(server).toHaveLength(snapshot.tools.length)
+    for (const t of server) {
+      const snap = snapMap.get(t.name)
+      expect(t).toMatchObject({ description: snap?.description, inputSchema: snap?.inputSchema, readOnlyHint: snap?.annotations.readOnlyHint })
     }
   })
 
-  it('listTodos.priority 是可选过滤器，不得标为必填（P2-1 回归）', () => {
-    const listTodos = buildToolsList().find((t) => t.name === 'listTodos')
-    expect(listTodos, 'tools/list 里没有 listTodos').toBeTruthy()
-    const required = (listTodos?.inputSchema as { required?: string[] }).required ?? []
+  it('query_tasks.priority 是可选过滤器，不得标为必填（P2-1 回归）', () => {
+    const queryTasks = buildToolsList().find((t) => t.name === 'query_tasks')
+    expect(queryTasks, 'tools/list 里没有 query_tasks').toBeTruthy()
+    const required = (queryTasks?.inputSchema as { required?: string[] }).required ?? []
     expect(required).not.toContain('priority')
   })
 
@@ -139,7 +147,7 @@ describe('生成产物与 skill 源一致（防文档漂移）', () => {
     }
 
     const search = readFileSync(path.join(docsDir, 'searchEntities.md'), 'utf8')
-    expect(search).toContain('独立配对 Agent 当前不能调用')
+    expect(search).toContain('独立 Agent 直接调用会被拒绝')
     const habits = readFileSync(path.join(docsDir, 'listHabits.md'), 'utf8')
     expect(habits).toContain('habit:read')
     expect(habits).toContain('不再提供该能力的签发选项')

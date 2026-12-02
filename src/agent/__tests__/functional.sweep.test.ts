@@ -40,7 +40,7 @@ beforeAll(async () => {
   await db.habits.put({
     id: 'habit-sweep',
     name: '晨跑',
-    icon: 'directions_run',
+    icon: 'work',
     color: '#111111',
     category: '健康',
     schedule: '每日',

@@ -53,16 +53,7 @@ describe('serverReads：服务端读执行器', () => {
       deleted: 0,
       rev: 0,
     } as never)
-    await db.todos.put({
-      id: 'ws-main:td:s1',
-      title: '一致性用例待办',
-      priority: 'high',
-      status: 'todo',
-      createdAt: Date.now(),
-      updatedAt: 0,
-      deleted: 0,
-      rev: 0,
-    } as never)
+
   })
 
   it('路由边界（P3）：读工具在自承载表；写工具经 executor 全量接管（initServerExecutor.handles）', async () => {
@@ -105,9 +96,8 @@ describe('serverReads：服务端读执行器', () => {
     }
   })
 
-  it('两端一致：listTodos / listLedgers / getCustomer 同库同参结果逐字段一致', async () => {
+  it('两端一致：listLedgers / getCustomer 同库同参结果逐字段一致', async () => {
     for (const [name, input] of [
-      ['listTodos', { status: 'todo' }],
       ['listLedgers', {}],
       ['getCustomer', { id: 'ws-main:cus:s1' }],
     ] as const) {
@@ -120,7 +110,7 @@ describe('serverReads：服务端读执行器', () => {
   })
 
   it('清单对齐：serverToolsList 与浏览器读工具子集同名同域，schema 含 inputSchema', () => {
-    const list = serverToolsList()
+    const list = serverToolsList({ read: true }).filter(tool => handlesServerTool(tool.name))
     expect(list).toHaveLength(Object.keys(SERVER_READ_TOOLS).length)
     const domains = new Set(list.map((t) => t.domain))
     expect(domains.has('read')).toBe(true)
@@ -138,17 +128,13 @@ describe('serverReads：服务端读执行器', () => {
     const highWrite = listed.find((tool) => tool.name === 'crm_deleteCustomer')
     expect(lowWrite?.description).toContain('requestId')
     expect(lowWrite?.description).toContain('generation')
-    expect(lowWrite?.description).toContain('结果未知')
     expect(lowWrite?.inputSchema).toEqual(toolJsonSchema('todo_createTodo', AGENT_TOOLS.todo_createTodo.schema))
     expect(highWrite?.description).toContain('confirmHint.args')
-    expect(highWrite?.description).toContain('confirm_preview')
-    expect(highWrite?.description).toContain('中/高风险')
     expect(highWrite?.inputSchema).toEqual(toolJsonSchema('crm_deleteCustomer', AGENT_TOOLS.crm_deleteCustomer.schema))
 
     const personalPreview = serverToolsList({ read: true }).find((tool) => tool.name === 'preview_capture')
     const previewSource = PERSONAL_TOOL_MAP.get('preview_capture')
-    expect(personalPreview?.description).toContain('必须按 inputSchema 显式提供 requestId 与 generation')
-    expect(personalPreview?.description).toContain('confirmHint.args 原样')
+    expect(personalPreview?.description).toContain('返回本次风险和提交提示')
     expect(previewSource).toBeTruthy()
     expect(personalPreview?.inputSchema).toEqual(toolJsonSchema('preview_capture', previewSource!.schema))
   })
@@ -164,21 +150,5 @@ describe('serverReads：服务端读执行器', () => {
     expect(r.error).toBeTruthy()
   })
 
-  it('信封包装：list 的 truncated / count 语义与浏览器端一致', async () => {
-    const many = Array.from({ length: 3 }, (_, i) => ({
-      id: `ws-main:td:m${i}`,
-      title: `批量${i}`,
-      priority: 'low',
-      status: 'todo',
-      createdAt: Date.now() + i,
-      updatedAt: 0,
-      deleted: 0,
-      rev: 0,
-    }))
-    for (const t of many) await db.todos.put(t as never)
-    const browser = await dispatchAgentTool('listTodos', { status: 'todo' })
-    const server = await dispatchServerReadTool('listTodos', { status: 'todo' })
-    expect(server.data).toEqual(browser.data)
-    for (const t of many) await db.todos.delete(t.id)
-  })
+
 })

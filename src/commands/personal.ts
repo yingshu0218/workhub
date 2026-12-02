@@ -2,8 +2,16 @@ import { fail, stable, financeTotals, BUSINESS_TABLES, type Command, type Row, t
 import type { Scope } from './scope'
 import { buildLinkId, canonicalEndpoints } from '@/repositories/linkId'
 import type { LinkEndpointTable, LinkKind, LinkMeta } from '@/db/types'
+import { LEGACY_PRIORITY_ALIAS, TODO_PRIORITY_LEVELS, normalizeTodoPriority, todoPriorityFullLabel } from '@/modules/todo/priority'
 
-export interface Select extends Scope { projection?: 'list' | 'identity' | 'link' | 'effect' | 'edge' | 'totals' | 'grouped'; excludeIds?: string[]; limit?: number; offset?: number; sort?: string; from?: number; to?: number; timeField?: string; ids?: string[]; idField?: 'localId' | 'recordId'; q?: string }
+export interface Select extends Scope {
+  projection?: 'list' | 'identity' | 'link' | 'effect' | 'edge' | 'totals' | 'grouped' | 'count'
+  excludeIds?: string[]; limit?: number; offset?: number; sort?: string; from?: number; to?: number
+  timeField?: string; ids?: string[]; idField?: 'localId' | 'recordId'; q?: string
+  todoPriority?: { values: string[]; exclude: boolean }
+  todoDue?: { kind: 'undated' } | { kind: 'dated'; from?: number; before: number }
+  todoUndatedLast?: boolean
+}
 export interface PersonalHost {
   get(table: string, id: string): Row | undefined
   select(table: string, query: Select): Row[]
@@ -15,7 +23,9 @@ export interface PersonalHost {
   can(table: string, write?: boolean): boolean
 }
 export interface Ref { table: string; id: string }
-export const TABLE_DOMAIN: Record<string, string> = { activities: 'activity', customers: 'crm', projects: 'project', todos: 'todo', transactions: 'fin', ledgers: 'fin', notes: 'note', attachments: 'attachment', links: 'link', habits: 'habit' }
+export const PERSONAL_ACTION_RISK = {
+  capture: 'medium', amend: 'medium', undo: 'high', merge: 'high', delete: 'high', purge: 'high',
+} as const
 export function recordPath(table: string, id: string): string {
   const value = encodeURIComponent(id)
   return table === 'activities' ? '/activities/' + value : table === 'operations' ? '/operations/' + value : table === 'todos' ? '/todo?focus=' + value : table === 'transactions' ? '/finance?focus=' + value : table === 'customers' ? '/crm/' + value : table === 'projects' ? '/projects/' + value : table === 'notes' ? '/notes/' + value : ''
@@ -328,7 +338,7 @@ function bounded(value: unknown): unknown {
 }
 export function projectRecord(h: Pick<PersonalHost, 'can'>, table: string, row: Row): Record<string, unknown> {
   if (!h.can(table)) return { restricted: true }
-  const fields = table === 'activities' ? ['title', 'summary', 'occurredAt', 'occurredUntil', 'timePrecision', 'timeZone', 'recordedAt', 'category', 'tags', 'sourceOperationId'] : table === 'transactions' ? ['summary', 'amountMinor', 'currency', 'type', 'status', 'occurredAt', 'ledgerId'] : table === 'todos' ? ['title', 'status', 'dueAt', 'completedAt', 'voidedAt', 'priority', 'customerId', 'projectId'] : table === 'customers' ? ['name', 'aliases', 'preferredName', 'contactType', 'company', 'lastContactAt', 'tags'] : table === 'projects' ? ['name', 'aliases', 'status'] : table === 'notes' ? ['title', 'tags'] : ['name', 'mime', 'size']
+  const fields = table === 'activities' ? ['title', 'summary', 'occurredAt', 'occurredUntil', 'timePrecision', 'timeZone', 'recordedAt', 'category', 'tags', 'sourceOperationId'] : table === 'transactions' ? ['summary', 'amountMinor', 'currency', 'type', 'status', 'occurredAt', 'ledgerId'] : table === 'todos' ? ['title', 'status', 'dueAt', 'completedAt', 'voidedAt', 'priority', 'customerId', 'projectId', 'tags'] : table === 'customers' ? ['name', 'aliases', 'preferredName', 'contactType', 'company', 'lastContactAt', 'tags'] : table === 'projects' ? ['name', 'aliases', 'status'] : table === 'notes' ? ['title', 'tags'] : ['name', 'mime', 'size']
   const value = pick(row, fields)
   for(const key of ['customerId','projectId','dueAt','completedAt','voidedAt','occurredUntil'])if(key in value && !value[key])value[key]=null
   const truncatedFields: string[] = []
@@ -336,7 +346,12 @@ export function projectRecord(h: Pick<PersonalHost, 'can'>, table: string, row: 
     if(typeof value[key]==='string' && value[key].length>500){value[key]=value[key].slice(0,500);truncatedFields.push(key)}
     if(Array.isArray(value[key])){if(value[key].length>50)truncatedFields.push(key);value[key]=value[key].slice(0,50).map((v: unknown)=>typeof v==='string'?v.slice(0,240):v)}
   }
-  return { ...refOf(table, row), ...value, ...(truncatedFields.length?{truncatedFields}:{}), ...(table === 'transactions' ? { amountUnit: 'minor' } : {}) }
+  return {
+    ...refOf(table, row), ...value,
+    ...(truncatedFields.length ? { truncatedFields } : {}),
+    ...(table === 'transactions' ? { amountUnit: 'minor' } : {}),
+    ...(table === 'todos' ? { priorityLabel: todoPriorityFullLabel(row.priority) } : {}),
+  }
 }
 export interface FeedItem { key: string; sourceType: string; sourceId: string; at: number; record: Record<string, unknown>; operationId?: string }
 export function eventFeed(h: PersonalHost, d: Record<string, unknown>, take: number): FeedItem[] {
@@ -403,7 +418,9 @@ export function resolvePersonal(h: PersonalHost, table: 'customers' | 'projects'
   const resolved = best.length === 1 && (best[0].rank < 3 || ranked.length === 1)
   return { status: resolved ? 'resolved' : 'ambiguous', ...(resolved ? { id: best[0].r.id } : {}), candidates: ranked.slice(0, 10).map(x => ({ ...projectRecord(h, table, x.r), match: ['identity', 'name', 'alias', 'fuzzy'][x.rank] })), truncated: ranked.length > 10, reason: resolved ? undefined : ranked.length ? '请选择具体身份，名称相同不会合并' : '未找到，请确认或在整组预览内新建' }
 }
-export function taskRows(h: PersonalHost, d: Record<string, unknown>): Row[] {
+const storedPriorities = [...TODO_PRIORITY_LEVELS, ...Object.keys(LEGACY_PRIORITY_ALIAS)]
+
+export function taskSelection(h: PersonalHost, d: Record<string, unknown>): Select {
   if (!h.can('todos')) fail('FORBIDDEN', 'todos')
   let ids:Set<string>|undefined
   for(const [key,table,field] of [['contactId','customers','customerId'],['topicId','projects','projectId']])if(d[key]){
@@ -412,12 +429,34 @@ export function taskRows(h: PersonalHost, d: Record<string, unknown>): Row[] {
     const next=new Set([...direct.map(t=>t.id),...links(h,table,id,20000).map(l=>other(l,table,id)).filter(r=>r.table==='todos').map(r=>r.id)])
     ids=ids?new Set([...ids].filter(value=>next.has(value))):next
   }
-  const rows = h.select('todos', { where: { deleted: 0, ...(d.status === 'all' ? {} : { status: String(d.status || 'todo') }) }, ...(ids?{ids:[...ids]}:{}), ...(d.q?{q:text(d.q,120)}:{}), projection:'list', limit: 20001, sort: 'dueAt,localId' })
-  if (rows.length > 20000) fail('LIMIT_EXCEEDED', '请缩小待办范围')
+  const where: Record<string, string | number> = { deleted: 0 }
+  if (d.status !== 'all') where.status = String(d.status || 'todo')
+  // 旧工具按行内归属精确匹配。新协议的 contactId/topicId 还覆盖关联表中的边。
+  for (const field of ['customerId', 'projectId']) if (d[field]) where[field] = String(d[field])
+  let todoPriority: Select['todoPriority']
+  if (d.priority) {
+    const priority = normalizeTodoPriority(d.priority)
+    const exclude = priority === normalizeTodoPriority(undefined)
+    // 历史空值与未知档位按中优先级显示，反选其它已知档位才能覆盖这些存量。
+    todoPriority = { exclude, values: storedPriorities.filter(value => (normalizeTodoPriority(value) === priority) !== exclude) }
+  }
   const now = Number(d.referenceAt || h.now), zone = String(d.timeZone || 'Asia/Shanghai')
   if (!['Asia/Shanghai', 'UTC'].includes(zone)) fail('UNSUPPORTED_TIME_ZONE', '日界查询当前支持 Asia/Shanghai 与 UTC；其它时区请明确绝对范围')
-  const day = Math.floor((now + (zone === 'Asia/Shanghai' ? 28800000 : 0)) / 86400000)
-  return rows.filter(t => d.due === 'undated' ? !t.dueAt : d.due === 'today' ? !!t.dueAt && Math.floor((Number(t.dueAt) + (zone === 'Asia/Shanghai' ? 28800000 : 0)) / 86400000) === day : d.due === 'overdue' ? !!t.dueAt && Math.floor((Number(t.dueAt) + (zone === 'Asia/Shanghai' ? 28800000 : 0)) / 86400000) < day : true)
+  const zoneOffset = zone === 'Asia/Shanghai' ? 28800000 : 0
+  const start = Math.floor((now + zoneOffset) / 86400000) * 86400000 - zoneOffset
+  let todoDue: Select['todoDue']
+  if (d.due === 'undated') todoDue = { kind: 'undated' }
+  if (d.due === 'today') todoDue = { kind: 'dated', from: start, before: start + 86400000 }
+  if (d.due === 'overdue') todoDue = { kind: 'dated', before: start }
+  return {
+    where, ids: ids && [...ids], q: text(d.q, 120), projection: 'list', sort: 'dueAt,localId',
+    todoPriority, todoDue, todoUndatedLast: d.undatedLast === true,
+  }
+}
+export function taskRows(h: PersonalHost, d: Record<string, unknown>): Row[] {
+  const rows = h.select('todos', { ...taskSelection(h, d), limit: 20001 })
+  if (rows.length > 20000) fail('LIMIT_EXCEEDED', '请缩小待办范围')
+  return rows
 }
 export function financeSelection(h: PersonalHost,d:Record<string,unknown>):Select {
   if(!h.can('transactions'))fail('FORBIDDEN','transactions')

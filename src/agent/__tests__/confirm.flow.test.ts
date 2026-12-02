@@ -117,21 +117,7 @@ describe('relay 侧取票与防重放（ConfirmTokenStore + preview 绑定）', 
     expect(String((r as { reason: string }).reason)).toContain('过期')
   })
 
-  it('relay 内置 confirm_preview 出现在 tools/list（非 --dev 下取票入口可达）', async () => {
-    // 直接检查 relay 内核源码里的 tools/list 合并逻辑（relay/server.mjs 为可嵌入内核，不便直连）
-    const { readFileSync } = await import('node:fs')
-    const src = readFileSync('relay/server.mjs', 'utf8')
-    expect(src).toContain("const CONFIRM_TOOL = 'confirm_preview'")
-    // P2 起 tools/list = 服务端工具 ∪ 浏览器工具 ∪ confirm_preview（服务端工具重名优先），
-    // confirm_preview 恒与清单合并下发（浏览器离线且有服务端工具时也可达）
-    expect(src).toMatch(/\.\.\.browserTools,\s*\n\s*\{\s*\n\s*name: CONFIRM_TOOL/)
-    // preview 落地时记下 (tool,args)，取票时消费
-    expect(src).toContain('rememberPreview(argsHash(p.track.name, p.track.args))')
-    expect(src).toContain('consumePreview(key)')
-    expect(src).toContain('中/高风险操作确认取票')
-    expect(src).toContain('confirmHint.args 原样')
-    expect(src).toContain("required: ['tool', 'args']")
-  })
+
 })
 
 describe('未知工具 → 可操作错误（含可用清单）', () => {

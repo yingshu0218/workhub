@@ -40,11 +40,16 @@ interface PbListResult {
   items: Record<string, unknown>[]
 }
 
-export function createPocketBaseAdapter(opts: PocketBaseAdapterOptions): StorageAdapter & { transport: CommandTransport; queryFinance(input: unknown): Promise<Record<string, unknown>>; personal(path: string, input: unknown, headers?: Record<string, string>): Promise<Record<string, unknown>> } {
+export function createPocketBaseAdapter(opts: PocketBaseAdapterOptions): StorageAdapter & {
+  transport: CommandTransport
+  queryFinance(input: unknown): Promise<Record<string, unknown>>
+  personal(path: string, input: unknown, headers?: Record<string, string>, agentKey?: string): Promise<Record<string, unknown>>
+} {
   const fetchImpl = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const base = opts.baseUrl.replace(/\/$/, '')
   const hasAgentKey = opts.agentKey !== undefined
   if (hasAgentKey && !opts.agentKey?.trim()) throw new Error('[pb-adapter] Agent 凭据不能为空')
+  const writeDomainsHeader = opts.writeDomains ? JSON.stringify(opts.writeDomains) : undefined
   let token: string | null = null
 
   // Agent 请求使用 credential hash 直接经 PB hooks 建立有限 principal，不能借用 owner JWT。
@@ -69,23 +74,27 @@ export function createPocketBaseAdapter(opts: PocketBaseAdapterOptions): Storage
     path: string,
     init?: { method?: string; body?: unknown; headers?: Record<string, string> },
     retry = true,
+    agentKey = opts.agentKey,
   ): Promise<Response> {
-    if (!hasAgentKey && opts.token) token = opts.token()
-    if (!token && hasCreds) await auth()
+    // 个人工具只需要一次 HTTP 请求。临时 key 随请求传递，避免为每条查询创建整套存储适配器。
+    const isAgent = agentKey !== undefined
+    if (isAgent && !agentKey.trim()) throw new Error('[pb-adapter] Agent 凭据不能为空')
+    if (!isAgent && opts.token) token = opts.token()
+    if (!isAgent && !token && hasCreds) await auth()
     const res = await fetchImpl(`${base}${path}`, {
       signal: AbortSignal.timeout(15000),
       method: init?.method ?? 'GET',
       headers: {
         ...(init?.body !== undefined && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
-        ...(!hasAgentKey && token ? { Authorization: token } : undefined),
-        ...(hasAgentKey ? { 'X-Workhub-Agent-Key': opts.agentKey! } : {}),
-        ...(opts.writeDomains ? { 'X-Workhub-Write-Domains': JSON.stringify(opts.writeDomains) } : {}),
+        ...(!isAgent && token ? { Authorization: token } : undefined),
+        ...(isAgent ? { 'X-Workhub-Agent-Key': agentKey } : {}),
+        ...(writeDomainsHeader ? { 'X-Workhub-Write-Domains': writeDomainsHeader } : {}),
         ...init?.headers,
       },
       ...(init?.body !== undefined ? { body: init.body instanceof FormData ? init.body : JSON.stringify(init.body) } : {}),
     })
     if (res.status === 401 && retry) {
-      if (hasAgentKey) throw new Error('[pb-adapter] Agent 凭据被拒绝（HTTP 401）；不会以拥有者身份重试')
+      if (isAgent) throw new Error('[pb-adapter] Agent 凭据被拒绝（HTTP 401）；不会以拥有者身份重试')
       if (!hasCreds) {
         throw new Error(
           `[pb-adapter] 请求被拒（HTTP 401）：集合规则未公开且未配置服务端凭据（WORKHUB_PB_ACCOUNT/PASSWORD）`,
@@ -225,8 +234,8 @@ export function createPocketBaseAdapter(opts: PocketBaseAdapterOptions): Storage
   return {
     commandMode: true,
     ...source, transport,
-    async personal(path, input, headers) {
-      const response = await api('/api/workhub/' + path, { method: 'POST', body: input, headers })
+    async personal(path, input, headers, agentKey) {
+      const response = await api('/api/workhub/' + path, { method: 'POST', body: input, headers }, true, agentKey)
       const body = await response.json() as Record<string, unknown>
       if (!response.ok) throw new CommandError(String(body.error || '业务请求失败'), response.status)
       return body

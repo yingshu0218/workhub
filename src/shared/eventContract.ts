@@ -49,17 +49,11 @@ export const EVENT_DECLARATIONS = {
     z.object({ customerId: z.string() }),
     'crm_addInteraction',
   ),
-  'habit:checked': domainEvent(
-    z.object({ habitId: z.string(), date: z.string() }),
-    'habit_checkin',
-  ),
   // ───── 本地事件（UI 状态联动；不进 agent 契约） ─────
   'focus:completed': localEvent(z.object({ minutes: z.number() })),
   'quicknote:convert': localEvent(
     z.object({ quickNoteId: z.string(), to: z.enum(['todo', 'note']) }),
   ),
-  'exp:changed': localEvent(z.object({ delta: z.number(), reason: z.string() })),
-  'trophy:unlocked': localEvent(z.object({ trophyId: z.string() })),
   'settings:changed': localEvent(z.object({ settings: z.custom<Settings>(() => true) })),
   /** 模块配置变更（Issue #34 亲密度配置走 moduleConfigs 同步表，消费端实时应用） */
   'moduleConfig:changed': localEvent(z.object({ key: z.string() })),

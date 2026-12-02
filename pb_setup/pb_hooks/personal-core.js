@@ -38,7 +38,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
 // src/commands/personal.ts
 var personal_exports = {};
 __export(personal_exports, {
-  TABLE_DOMAIN: () => TABLE_DOMAIN,
+  PERSONAL_ACTION_RISK: () => PERSONAL_ACTION_RISK,
   activityLinkId: () => activityLinkId,
   eventFeed: () => eventFeed,
   financeRows: () => financeRows,
@@ -55,7 +55,8 @@ __export(personal_exports, {
   refOf: () => refOf,
   resolvePersonal: () => resolvePersonal,
   stable: () => stable,
-  taskRows: () => taskRows
+  taskRows: () => taskRows,
+  taskSelection: () => taskSelection
 });
 module.exports = __toCommonJS(personal_exports);
 
@@ -277,8 +278,65 @@ function buildLinkId(from, to, kind, meta) {
   return `lk-${sha256ToBase36_15(`${f.type}:${f.id}|${t.type}:${t.id}|${kind}|${discriminator(kind, meta)}`)}`;
 }
 
+// src/modules/todo/priority.ts
+var TODO_PRIORITY_LEVELS = ["high", "mid", "low", "none"];
+var LEGACY_PRIORITY_ALIAS = {
+  P1: "high",
+  P2: "mid",
+  P3: "low"
+};
+var TODO_PRIORITY_META = {
+  high: {
+    label: "\u9AD8",
+    quadrant: "\u91CD\u8981\u7D27\u6025",
+    hint: "\u7ACB\u523B\u505A\uFF1A\u6551\u706B\u4E0E\u5173\u952E\u8282\u70B9\uFF0C\u522B\u6392\u671F",
+    tone: "red",
+    weight: 100
+  },
+  mid: {
+    label: "\u4E2D",
+    quadrant: "\u91CD\u8981\u4E0D\u7D27\u6025",
+    hint: "\u6392\u8FDB\u8BA1\u5212\uFF1A\u957F\u671F\u4EF7\u503C\u6700\u9AD8\u7684\u4E00\u6863",
+    tone: "amber",
+    weight: 75
+  },
+  low: {
+    label: "\u4F4E",
+    quadrant: "\u4E0D\u91CD\u8981\u7D27\u6025",
+    hint: "\u80FD\u4EA4\u5C31\u4EA4\uFF1A\u50AC\u5F97\u6025\uFF0C\u4F46\u4EF7\u503C\u6709\u9650",
+    tone: "blue",
+    weight: 55
+  },
+  none: {
+    label: "\u65E0",
+    quadrant: "\u4E0D\u91CD\u8981\u4E0D\u7D27\u6025",
+    hint: "\u6709\u7A7A\u518D\u8BF4\uFF1A\u4E0D\u50AC\u529E\uFF0C\u4E0D\u5360\u4ECA\u65E5\u65E5\u7A0B",
+    tone: "gray",
+    weight: 30
+  }
+};
+var UNKNOWN_PRIORITY_FALLBACK = "mid";
+function normalizeTodoPriority(raw) {
+  if (typeof raw === "string") {
+    if (TODO_PRIORITY_LEVELS.includes(raw)) return raw;
+    if (Object.prototype.hasOwnProperty.call(LEGACY_PRIORITY_ALIAS, raw)) return LEGACY_PRIORITY_ALIAS[raw];
+  }
+  return UNKNOWN_PRIORITY_FALLBACK;
+}
+function todoPriorityFullLabel(raw) {
+  const m = TODO_PRIORITY_META[normalizeTodoPriority(raw)];
+  return `${m.label} \xB7 ${m.quadrant}`;
+}
+
 // src/commands/personal.ts
-var TABLE_DOMAIN = { activities: "activity", customers: "crm", projects: "project", todos: "todo", transactions: "fin", ledgers: "fin", notes: "note", attachments: "attachment", links: "link", habits: "habit" };
+var PERSONAL_ACTION_RISK = {
+  capture: "medium",
+  amend: "medium",
+  undo: "high",
+  merge: "high",
+  delete: "high",
+  purge: "high"
+};
 function recordPath(table, id) {
   const value = encodeURIComponent(id);
   return table === "activities" ? "/activities/" + value : table === "operations" ? "/operations/" + value : table === "todos" ? "/todo?focus=" + value : table === "transactions" ? "/finance?focus=" + value : table === "customers" ? "/crm/" + value : table === "projects" ? "/projects/" + value : table === "notes" ? "/notes/" + value : "";
@@ -682,7 +740,7 @@ function bounded(value) {
 }
 function projectRecord(h, table, row) {
   if (!h.can(table)) return { restricted: true };
-  const fields = table === "activities" ? ["title", "summary", "occurredAt", "occurredUntil", "timePrecision", "timeZone", "recordedAt", "category", "tags", "sourceOperationId"] : table === "transactions" ? ["summary", "amountMinor", "currency", "type", "status", "occurredAt", "ledgerId"] : table === "todos" ? ["title", "status", "dueAt", "completedAt", "voidedAt", "priority", "customerId", "projectId"] : table === "customers" ? ["name", "aliases", "preferredName", "contactType", "company", "lastContactAt", "tags"] : table === "projects" ? ["name", "aliases", "status"] : table === "notes" ? ["title", "tags"] : ["name", "mime", "size"];
+  const fields = table === "activities" ? ["title", "summary", "occurredAt", "occurredUntil", "timePrecision", "timeZone", "recordedAt", "category", "tags", "sourceOperationId"] : table === "transactions" ? ["summary", "amountMinor", "currency", "type", "status", "occurredAt", "ledgerId"] : table === "todos" ? ["title", "status", "dueAt", "completedAt", "voidedAt", "priority", "customerId", "projectId", "tags"] : table === "customers" ? ["name", "aliases", "preferredName", "contactType", "company", "lastContactAt", "tags"] : table === "projects" ? ["name", "aliases", "status"] : table === "notes" ? ["title", "tags"] : ["name", "mime", "size"];
   const value = pick(row, fields);
   for (const key of ["customerId", "projectId", "dueAt", "completedAt", "voidedAt", "occurredUntil"]) if (key in value && !value[key]) value[key] = null;
   const truncatedFields = [];
@@ -696,7 +754,7 @@ function projectRecord(h, table, row) {
       value[key] = value[key].slice(0, 50).map((v) => typeof v === "string" ? v.slice(0, 240) : v);
     }
   }
-  return __spreadValues(__spreadValues(__spreadValues(__spreadValues({}, refOf(table, row)), value), truncatedFields.length ? { truncatedFields } : {}), table === "transactions" ? { amountUnit: "minor" } : {});
+  return __spreadValues(__spreadValues(__spreadValues(__spreadValues(__spreadValues({}, refOf(table, row)), value), truncatedFields.length ? { truncatedFields } : {}), table === "transactions" ? { amountUnit: "minor" } : {}), table === "todos" ? { priorityLabel: todoPriorityFullLabel(row.priority) } : {});
 }
 function eventFeed(h, d, take) {
   const from = d.from == null ? void 0 : parseTime(d.from, String(d.timeZone || "Asia/Shanghai")), to = d.to == null ? void 0 : rangeEnd(d.to, String(d.timeZone || "Asia/Shanghai"));
@@ -771,7 +829,8 @@ function resolvePersonal(h, table, d) {
   const resolved = best.length === 1 && (best[0].rank < 3 || ranked.length === 1);
   return __spreadProps(__spreadValues({ status: resolved ? "resolved" : "ambiguous" }, resolved ? { id: best[0].r.id } : {}), { candidates: ranked.slice(0, 10).map((x) => __spreadProps(__spreadValues({}, projectRecord(h, table, x.r)), { match: ["identity", "name", "alias", "fuzzy"][x.rank] })), truncated: ranked.length > 10, reason: resolved ? void 0 : ranked.length ? "\u8BF7\u9009\u62E9\u5177\u4F53\u8EAB\u4EFD\uFF0C\u540D\u79F0\u76F8\u540C\u4E0D\u4F1A\u5408\u5E76" : "\u672A\u627E\u5230\uFF0C\u8BF7\u786E\u8BA4\u6216\u5728\u6574\u7EC4\u9884\u89C8\u5185\u65B0\u5EFA" });
 }
-function taskRows(h, d) {
+var storedPriorities = [...TODO_PRIORITY_LEVELS, ...Object.keys(LEGACY_PRIORITY_ALIAS)];
+function taskSelection(h, d) {
   if (!h.can("todos")) fail("FORBIDDEN", "todos");
   let ids;
   for (const [key, table, field] of [["contactId", "customers", "customerId"], ["topicId", "projects", "projectId"]]) if (d[key]) {
@@ -780,12 +839,38 @@ function taskRows(h, d) {
     const next = /* @__PURE__ */ new Set([...direct.map((t) => t.id), ...links(h, table, id, 2e4).map((l) => other(l, table, id)).filter((r) => r.table === "todos").map((r) => r.id)]);
     ids = ids ? new Set([...ids].filter((value) => next.has(value))) : next;
   }
-  const rows = h.select("todos", __spreadProps(__spreadValues(__spreadValues({ where: __spreadValues({ deleted: 0 }, d.status === "all" ? {} : { status: String(d.status || "todo") }) }, ids ? { ids: [...ids] } : {}), d.q ? { q: text(d.q, 120) } : {}), { projection: "list", limit: 20001, sort: "dueAt,localId" }));
-  if (rows.length > 2e4) fail("LIMIT_EXCEEDED", "\u8BF7\u7F29\u5C0F\u5F85\u529E\u8303\u56F4");
+  const where = { deleted: 0 };
+  if (d.status !== "all") where.status = String(d.status || "todo");
+  for (const field of ["customerId", "projectId"]) if (d[field]) where[field] = String(d[field]);
+  let todoPriority;
+  if (d.priority) {
+    const priority = normalizeTodoPriority(d.priority);
+    const exclude = priority === normalizeTodoPriority(void 0);
+    todoPriority = { exclude, values: storedPriorities.filter((value) => normalizeTodoPriority(value) === priority !== exclude) };
+  }
   const now = Number(d.referenceAt || h.now), zone = String(d.timeZone || "Asia/Shanghai");
   if (!["Asia/Shanghai", "UTC"].includes(zone)) fail("UNSUPPORTED_TIME_ZONE", "\u65E5\u754C\u67E5\u8BE2\u5F53\u524D\u652F\u6301 Asia/Shanghai \u4E0E UTC\uFF1B\u5176\u5B83\u65F6\u533A\u8BF7\u660E\u786E\u7EDD\u5BF9\u8303\u56F4");
-  const day = Math.floor((now + (zone === "Asia/Shanghai" ? 288e5 : 0)) / 864e5);
-  return rows.filter((t) => d.due === "undated" ? !t.dueAt : d.due === "today" ? !!t.dueAt && Math.floor((Number(t.dueAt) + (zone === "Asia/Shanghai" ? 288e5 : 0)) / 864e5) === day : d.due === "overdue" ? !!t.dueAt && Math.floor((Number(t.dueAt) + (zone === "Asia/Shanghai" ? 288e5 : 0)) / 864e5) < day : true);
+  const zoneOffset = zone === "Asia/Shanghai" ? 288e5 : 0;
+  const start = Math.floor((now + zoneOffset) / 864e5) * 864e5 - zoneOffset;
+  let todoDue;
+  if (d.due === "undated") todoDue = { kind: "undated" };
+  if (d.due === "today") todoDue = { kind: "dated", from: start, before: start + 864e5 };
+  if (d.due === "overdue") todoDue = { kind: "dated", before: start };
+  return {
+    where,
+    ids: ids && [...ids],
+    q: text(d.q, 120),
+    projection: "list",
+    sort: "dueAt,localId",
+    todoPriority,
+    todoDue,
+    todoUndatedLast: d.undatedLast === true
+  };
+}
+function taskRows(h, d) {
+  const rows = h.select("todos", __spreadProps(__spreadValues({}, taskSelection(h, d)), { limit: 20001 }));
+  if (rows.length > 2e4) fail("LIMIT_EXCEEDED", "\u8BF7\u7F29\u5C0F\u5F85\u529E\u8303\u56F4");
+  return rows;
 }
 function financeSelection(h, d) {
   if (!h.can("transactions")) fail("FORBIDDEN", "transactions");

@@ -48,12 +48,8 @@ const patterns = [
 const exprPatterns = [/\bname=\{([^}]*)\}/g, /\bicon=\{([^}]*)\}/g]
 const stringLiteral = /'([a-z0-9_]+)'/g
 /**
- * 图标名**常量数组**：`export const HABIT_ICONS = ['a','b',…]`。
- *
- * 这类名字不经过 `Icon name=/icon=` 属性，而是运行时被 `icon={state}` 间接喂进去 ——
- * 上面的正则**整类扫不到**。实测后果：`HABIT_ICONS` 里的 `briefcase` / `brain`
- * 长期没有对应 SVG，用户在习惯表单选中即**渲染成空白**，而构建、lint、测试全绿
- * （2026-10-21 补工具测试时被顺带撞出来）。故按整块扫，跨多行也覆盖。
+ * 作为候选表声明的图标常量可能经运行时变量传给 Icon，属性正则只能见到变量名。
+ * 按数组整块扫描，避免漏掉跨行声明的候选。
  */
 const iconSetDecl = /export const [A-Z0-9_]*ICONS?\s*=\s*\[([\s\S]*?)\]/g
 
@@ -115,7 +111,7 @@ for (const [name, refs] of used) {
  *
  * ⚠️ 只输出 warning、**不退出 1**：check:icons 是 `npm run build` 的门禁（build = check-icons && tsc && vite build），
  * 这里加硬失败会让构建直接卡死。且「零字符串引用 ≠ 一定可删」——图标名还可能来自
- * 运行时数据（db/seed.ts 的 trophies[].icon、习惯/模块配置里保存的图标名），静态扫不到。
+ * 动态配置（如 src/shared/moduleTheme.ts 的 MODULE_THEMES，或待办页面的清单图标）。
  *
  * 判定口径：基名（去掉 `-fill`）须在 src/**、index.html、public/、scripts/ 中命中 0 次；
  * 且 `-fill` 变体一律不作为可删候选（Icon 组件用 `${name}-fill` 推导，基名在用即可能被用到）。
@@ -164,8 +160,8 @@ if (orphanBases.size) {
     console.warn(`  • ${base}  →  ${files.map((f) => `${f}.svg`).join(', ')}${tail}`)
   }
   console.warn(
-    '\n如何确认可删：`grep -rF "<基名>" src index.html public scripts`（排除 src/assets/icons/）命中 0 次，' +
-      '且该名不在任何图标候选数组/常量表（HABIT_ICONS、trophies[].icon 等）里 —— 两条同时满足才可删。\n' +
+    '\n删除前可用 `rg -n -F "<基名>" src index.html public scripts -g "!*.svg"` 核对引用，' +
+      '并检查动态选择的图标，例如 MODULE_THEMES 和待办清单的图标配置。\n' +
       '注意：`-fill` 变体一律保留（Icon 组件按 `${name}-fill` 推导，基名一旦回到源码即被用到）。\n',
   )
 }
@@ -187,12 +183,8 @@ if (missing.length) {
  * 列出**未被任何源码引用的可用图标**（只报告、不失败，退出码仍为 0）。
  *
  * ⚠️ 为什么只做「报告」而不自动删：
- * 静态扫描**扫不到数据驱动的图标名** —— 例如奖杯图标来自 `db/seed.ts` 的
- * `trophies[].icon` 字段（`psychology` / `handshake` …），而 `<Icon name={t.icon} />`
- * 传的是变量。删图标前必须**同时核对数据源**，否则会删掉运行时真正用到的图标
- * （而缺失时 Icon 组件**静默渲染空白**，只有肉眼能发现）。
- * 另经实测：241 个图标 gzip 后仅 ~31KB，删除全部未引用项收益约 **3.6%**（主包 gzip），
- * 与「误删导致静默空白」的风险不对等 —— 故本仓库**不做图标清理**，只留这个核对工具。
+ * 图标可由 MODULE_THEMES 或待办清单配置传入。扫描只能确认字面量引用，
+ * 删除前仍需要核对图标的实际数据来源和渲染入口。
  */
 if (process.argv.includes('--report-unused')) {
   const unused = [...available]
@@ -204,8 +196,8 @@ if (process.argv.includes('--report-unused')) {
     console.log(`\nℹ️ 未被源码引用的可用图标 ${unused.length} 个（**候选清单，勿直接删**）：\n`)
     for (const n of unused) console.log(`  • ${n}`)
     console.log(
-      '\n⚠️ 删除前必须核对「数据驱动的图标名」（如 db/seed.ts 的 trophies[].icon、' +
-        '模块配置里的图标字段）——静态扫描看不到它们，误删会静默渲染空白。\n',
+      '\n⚠️ 删除前请核对动态渲染来源，例如 src/shared/moduleTheme.ts 中的 MODULE_THEMES ' +
+        '和待办清单的图标配置。\n',
     )
   }
 }

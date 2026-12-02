@@ -625,10 +625,10 @@ const AGENT_EVENTS_CURSOR_KEY = 'agent_events_cursor'
 /**
  * 消费服务端产生的领域事件：服务端执行器写数据时，复合函数 emit 的事件经
  * PocketBaseAdapter.recordEvent 落 PB `agent_events`；各客户端在每轮同步后拉取
- * 并 replay 到本地 eventBus —— 奖杯/EXP 评估逻辑零改动，只是事件源多一个。
+ * 并 replay 到本地 eventBus。
  *
  * 幂等性：游标（db.meta）在全部 emit 完成后才推进；中途失败下轮重拉整批 →
- * 重复 emit 由评估侧幂等兜底（奖杯条件满足即解锁、已解锁不重复）。
+ * 同一批事件可能重放。
  * 任何失败都不抛出（事件消费不得阻塞数据同步本身）。
  */
 export async function drainAgentEvents(): Promise<void> {
@@ -654,6 +654,8 @@ export async function drainAgentEvents(): Promise<void> {
   for (const ev of data.items ?? []) {
     if (typeof ev.type !== 'string' || !ev.type) continue
     if (typeof ev.occurredAt === 'number' && ev.occurredAt > maxAt) maxAt = ev.occurredAt
+    // 冻结库里仍有旧打卡事件。继续推进游标，历史打卡保存在历史业务表。
+    if (ev.type === 'habit:checked') continue
     // replay 白名单（T3 前置）：服务端行是任意字符串，未知名拒绝分发——此前的
     // `as keyof AppEvent` 盲转型会在事件名泛化后变成穿透分发口。跳过的行游标照常
     // 推进（maxAt 已在上方更新），不让一条脏数据卡住整条 replay 通道。

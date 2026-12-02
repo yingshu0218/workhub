@@ -7,7 +7,7 @@ import { createRelay } from '../../../relay/server.mjs'
  * relay 内置执行角色路由（agentOps 服务端化 P2）
  *
  * 锁 relay 层的分流语义（执行器用 stub，不测 PB 本身）：
- * 1. tools/list = 服务端工具 ∪ 浏览器工具（重名服务端优先、标 executor:'server'）∪ confirm_preview；
+ * 1. tools/list = 服务端工具 ∪ 浏览器工具（重名服务端优先）∪ confirm_preview；
  * 2. 浏览器**离线**时：有服务端工具 → tools/list 照常成功（7×24 的核心语义）；
  *    无服务端工具 → 维持既有 -32001 口径（浏览器离线 = 无任何工具可用）；
  * 3. tools/call：handles(name) → 本地执行（不经浏览器）；否则回落浏览器（离线 → 可操作错误）。
@@ -27,33 +27,32 @@ function stubExecutor(): ServerExecutorStub & { calls: string[] } {
   return {
     calls,
     listTools: () => [
-      { name: 'listTodos', description: '待办查询（服务端）', risk: 'low', domain: 'read', inputSchema: { type: 'object' } },
+      { name: 'query_tasks', description: '待办查询（服务端）', risk: 'low', domain: 'read', inputSchema: { type: 'object' } },
       { name: 'listLedgers', description: '账本清单（服务端）', risk: 'low', domain: 'read', inputSchema: { type: 'object' } },
     ],
     callTool: async (name) => {
       calls.push(name)
       return { ok: true, data: { items: [], count: 0, truncated: false, via: 'server' } }
     },
-    handles: (name) => name === 'listTodos' || name === 'listLedgers',
+    handles: (name) => name === 'query_tasks' || name === 'listLedgers',
   }
 }
 
 const rpc = (id: number, method: string, params?: unknown) => ({ jsonrpc: '2.0', id, method, params })
 
 describe('relay 内置执行角色（serverExecutor）', () => {
-  it('浏览器离线 + 有服务端工具：tools/list 正常返回且标注 executor=server', async () => {
+  it('浏览器离线 + 有服务端工具：tools/list 仍返回服务端工具', async () => {
     const relay = createRelay({ token: 't', serverExecutor: stubExecutor() })
     const res = (await relay.handle(rpc(1, 'tools/list'), { authed: true } as never)) as {
       result?: { tools?: Array<{ name: string; description?: string; executor?: string }> }
     }
     const names = (res.result?.tools ?? []).map((t) => t.name)
-    expect(names).toContain('listTodos')
+    expect(names).toContain('query_tasks')
     expect(names).toContain('listLedgers')
     expect(names).toContain('confirm_preview')
-    const listTodos = (res.result?.tools ?? []).find((t) => t.name === 'listTodos')
-    expect(listTodos).toBeTruthy()
-    // executor 标注是 relay 内部形态，MCP 下发（mcp-relay tools/list map）只透传标准字段
-    expect(listTodos?.description).toMatch(/服务端/)
+    const query_tasks = (res.result?.tools ?? []).find((t) => t.name === 'query_tasks')
+    expect(query_tasks).toBeTruthy()
+    expect(query_tasks?.description).toMatch(/服务端/)
     relay.close()
   })
 
@@ -71,10 +70,10 @@ describe('relay 内置执行角色（serverExecutor）', () => {
     const ex = stubExecutor()
     const relay = createRelay({ token: 't', serverExecutor: ex })
     const res = (await relay.handle(
-      rpc(2, 'tools/call', { name: 'listTodos', arguments: { status: 'todo' } }),
+      rpc(2, 'tools/call', { name: 'query_tasks', arguments: { status: 'todo' } }),
       { authed: true } as never,
     )) as { result?: { content?: Array<{ type: string; text?: string }>; isError?: boolean } }
-    expect(ex.calls).toEqual(['listTodos'])
+    expect(ex.calls).toEqual(['query_tasks'])
     expect(res.result?.isError).toBeFalsy()
     const payload = JSON.parse(res.result?.content?.[0]?.text ?? '{}') as { via?: string }
     expect(payload.via).toBe('server')

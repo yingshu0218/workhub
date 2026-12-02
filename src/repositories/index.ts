@@ -265,110 +265,6 @@ export async function clearOtherDefaultLedgers(keepId?: string): Promise<void> {
   }
 }
 
-/** 习惯打卡确定性 id：同日同习惯恒为同一条记录（幂等，杜绝重复打卡/幽灵记录） */
-export function habitLogId(habitId: string, date: string): string {
-  return `hl-${habitId}-${date}`
-}
-
-/**
- * 习惯打卡 / 取消打卡 —— 领域命令单点收口（方案 §9.6.1 / §9.7 第 5 步）。
- *
- * 收口前「打卡」逻辑内联重复在 3 处（`HabitsPage` 手工 toggle / `dashboard/cards` HabitLoopCard /
- * `shared/effects` 专注→习惯联动），各自 `put` + `emit('habit:checked')`，存在漂移风险：
- * 任一处漏 emit 或软删按 `existing.id` 而非确定性 `habitLogId` 派生 id，同一习惯就会出现
- * 「一条记录两套删除语义」。本函数把语义收敛为唯一一份。
- *
- * 幂等口径（§2.3 skill 幂等语义）：
- * - `checkinHabit` 只在**实际新建**（或软删后原地复活）时 emit `habit:checked`，已存在即 `{ created: false }` 且不 emit；
- * - 事件在**事务 commit 之后**发出（与 §2.1 事件纪律一致）；
- * - `uncheckHabit` 软删确定性 id，**不 emit**（取消不是「打卡成功」）；
- * - 打卡为空操作（新建/复活/已存在）语义由返回值 `{ created }` 表达，供调用方与测试观察。
- *
- * @param date YYYY-MM-DD；缺省为业务日（由调用方传入，保持与 UI「今天」口径同源）
- * @param opts.evidence 专注联动证据文案（`shared/effects` 传入）
- */
-export async function checkinHabit(
-  habitId: string,
-  date: string,
-  opts: { evidence?: string } = {},
-): Promise<{ created: boolean }> {
-  const id = habitLogId(habitId, date)
-  let created = false
-  await storage.transaction(['habitLogs', 'syncQueue'], async tx => {
-    const prev = await tx.get<HabitLog>('habitLogs', id)
-    if (prev && !prev.deleted) return
-    const now = Date.now()
-    await tx.put('habitLogs', { id, habitId, date, completedAt: now, ...(opts.evidence ? {evidence:opts.evidence} : {}), updatedAt:now, rev:(prev?.rev || 0)+1, deleted:0, ...(prev?.deleted ? {restoredAt:now} : {}) })
-    await tx.enqueue('habitLogs',id,'upsert',now)
-    created = true
-  })
-  if (!created) return { created: false }
-  // 事务 commit 之后 emit（仅实际新建/复活时）
-  eventBus.emit('habit:checked', { habitId, date })
-  return { created: true }
-}
-
-/** 取消打卡：软删确定性 id 派生的记录；不 emit `habit:checked`（§9.6.1 收口口径） */
-export async function uncheckHabit(habitId: string, date: string): Promise<void> {
-  await habitLogRepo.softDelete(habitLogId(habitId, date))
-}
-
-/**
- * 习惯级联删除：单 Dexie 事务覆盖 habits / habitLogs / syncQueue 三表，
- * 任一步失败整体回滚。语义：
- * 1. 软删习惯（盖章 + 入队 delete）
- * 2. 软删该习惯全部打卡日志（盖章 + 入队 delete）
- * 习惯不存在时静默返回（幂等），其余记录已属事务内一致状态。
- */
-export async function deleteHabitCascade(habitId: string): Promise<void> {
-  const now = Date.now()
-  await storage.transaction(['habits', 'habitLogs', 'links', 'syncQueue'], async (tx) => {
-    const prevHabit = await tx.get<Habit>('habits', habitId)
-    if (!prevHabit || prevHabit.deleted) throw new Error('NOT_FOUND: 目标记录不存在或已删除')
-
-    const logs = (await tx.list<HabitLog>('habitLogs')).filter(
-      (l) => l.habitId === habitId && !l.deleted,
-    )
-    // 关联层钩子：指向习惯及其打卡日志（子记录端点）的 link 一并墓碑化，恢复时随根复活
-    const cascadeLinkIds = await cascadeSoftDeleteLinks(
-      tx,
-      [
-        { type: 'habits', id: habitId },
-        ...logs.map((l) => ({ type: 'habitLogs' as const, id: l.id })),
-      ],
-      now,
-    )
-    const trashSnapshot: TrashSnapshot = {
-      children: logs.map((l) => ({ table: 'habitLogs' as const, id: l.id })),
-      links: [],
-      ...(cascadeLinkIds.length ? { cascadeLinkIds } : {}),
-    }
-
-    await tx.update('habits', habitId, {
-      deleted: 1,
-      updatedAt: now,
-      rev: prevHabit.rev + 1,
-      deletedAt: now,
-      restoredAt: undefined,
-      trashSnapshot,
-    })
-    await tx.enqueue('habits', habitId, 'delete', now)
-
-    for (const log of logs) {
-      await tx.update('habitLogs', log.id, {
-        deleted: 1,
-        updatedAt: now,
-        rev: log.rev + 1,
-        deletedAt: now,
-        restoredAt: undefined,
-        trashSnapshot: undefined,
-      })
-      await tx.enqueue('habitLogs', log.id, 'delete', now)
-    }
-  })
-  storage.requestSync()
-}
-
 /**
  * 账本级联删除：单事务覆盖 ledgers / transactions / links / syncQueue 四表。
  *
@@ -489,7 +385,7 @@ export async function setTodoList(todoId: string, listId: string | undefined): P
  * （事务体之外的同一函数出口），永不进事务体。
  *
  * **create 门控（§2.1 边界① / §9.5 bug1）**：仅**新 id**（事务开始前该记录不存在）才 emit，
- * 编辑既有流水不再误发（旧实现编辑模式也会 emit，重复触发奖杯评估）。
+ * 编辑既有流水不再误发（否则同步客户端会把编辑当成新增事件）。
  * 判断依据为事务内 `prev` 是否存在；返回值 `created` 供调用方与对照测试观察。
  */
 export async function saveTransactionWithAttachments(
@@ -836,7 +732,7 @@ export async function createCustomerWithInit(
  * 1. 软删交易（盖章 + 入队 delete）
  * 2. 软删该交易全部附件存根（盖章 + 入队 delete）
  *
- * **为什么下沉到 repositories（2026-10-21）**：与 `deleteCustomerCascade` / `deleteHabitCascade`
+ * **为什么下沉到 repositories（2026-10-21）**：与 `deleteCustomerCascade` / `deleteNoteCascade`
  * 同处一层 —— 级联语义是「落库口径」，不该散落在某个模块的 hooks 文件里。原实现的文件
  * （`modules/finance/hooks.ts`）还带着 React 查询钩子，agentOps 执行器引用它就会被绑到 UI 层；
  * 更糟的是「AI 侧另写一份软删 + 清附件」= 同一语义两份实现，改了一边忘另一边时，
@@ -908,7 +804,7 @@ export async function deleteTransactionCascade(txnId: string): Promise<void> {
  * 项目不存在时静默返回（幂等）。
  *
  * **为什么下沉到 repositories**：同 deleteTransactionCascade —— 级联语义属落库口径，
- * 与 `deleteCustomerCascade` / `deleteHabitCascade` 同处才谈得上「单一事实源」；
+ * 与 `deleteCustomerCascade` / `deleteNoteCascade` 同处才谈得上「单一事实源」；
  * 原文件带 React 查询钩子，agentOps 引用它会被绑到 UI 层。
  */
 export async function deleteProjectCascade(projectId: string): Promise<void> {

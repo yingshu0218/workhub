@@ -108,7 +108,7 @@ requestId 与 generation 是顶层字段。input.contacts、input.topics、input
 
 ## 确认流程
 
-预览工具本身不提交业务事实，但会保存待确认计划。先检查完整 changes/影响，并按返回的 `confirmHint.args` 请求用户确认、取票和调用对应 `commit_*`。
+预览保存待确认计划。按返回的 risk 和 changes 向用户说明影响并取得确认，再原样用 `confirmHint.args` 调用 `confirm_preview` 取票，携票提交 `commit_operation`。
 
 ---
 _本文件由 `scripts/gen-skills.mjs` 从 `src/agent/skillSource.ts`（agentOps zod schema）自动生成，请勿手改。_

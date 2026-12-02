@@ -267,6 +267,30 @@ describe('skills：slug 合规 + 与生成源同源', () => {
     }
   })
 
+  it('技能刷新移除已发布的退役工具页，保留用户改过的同名页', () => {
+    const retired = readFileSync(path.join(LEGACY_SKILL_FIXTURES, 'legacy-retired-listtodos-marked.txt'), 'utf8')
+    const edited = retired + '\n这段由用户补充。\n'
+    const home = mkdtempSync(path.join(tmpdir(), 'workhub-skills-home-'))
+    const project = mkdtempSync(path.join(tmpdir(), 'workhub-skills-proj-'))
+    const owned = path.join(project, '.claude', 'skills', 'listtodos', 'SKILL.md')
+    const custom = path.join(project, '.agents', 'skills', 'listtodos', 'SKILL.md')
+    mkdirSync(path.dirname(owned), { recursive: true })
+    mkdirSync(path.dirname(custom), { recursive: true })
+    writeFileSync(owned, retired)
+    writeFileSync(custom, edited)
+    try {
+      const result = runSkillsOnly(home, project, ['--only', 'claude,codex', '--skills', 'full'])
+      expect(result.status).toBe(0)
+      expect(existsSync(owned)).toBe(false)
+      expect(readFileSync(custom, 'utf8')).toBe(edited)
+      expect(existsSync(path.join(project, '.agents', 'skills', 'query-tasks', 'SKILL.md'))).toBe(true)
+      expect(existsSync(path.join(project, '.agents', 'skills', 'commit-operation', 'SKILL.md'))).toBe(true)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(project, { recursive: true, force: true })
+    }
+  })
+
   it('--skills-only 不触碰未选中的客户端或其自定义技能', () => {
     const home = mkdtempSync(path.join(tmpdir(), 'workhub-skills-home-'))
     const project = mkdtempSync(path.join(tmpdir(), 'workhub-skills-proj-'))
@@ -309,6 +333,30 @@ describe('skills：slug 合规 + 与生成源同源', () => {
       rmSync(home, { recursive: true, force: true })
       rmSync(project, { recursive: true, force: true })
     }
+  })
+
+  it('自动探测识别 PATH 上的可执行文件和现有配置目录', () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), 'workhub-skill-discovery-'))
+    const home = path.join(sandbox, 'accounts')
+    const project = path.join(sandbox, 'project')
+    const bin = path.join(sandbox, 'bin')
+    const ext = process.platform === 'win32' ? '.EXE' : ''
+    mkdirSync(path.join(home, '.codex'), { recursive: true })
+    mkdirSync(path.join(bin, 'workbuddy' + ext), { recursive: true })
+    writeFileSync(path.join(bin, 'opencode' + ext), 'fixture', { mode: 0o755 })
+    writeFileSync(path.join(bin, 'claude'), 'fixture', { mode: 0o644 })
+    try {
+      const result = spawnSync(process.execPath, [SETUP, '--skills-only'], {
+        cwd: REPO_ROOT,
+        env: { ...process.env, PATH: bin, WORKHUB_AGENT_HOME: home, WORKHUB_PROJECT_ROOT: project },
+        encoding: 'utf8',
+      })
+      expect(result.status).toBe(0)
+      for (const dir of ['.opencode', '.agents']) expect(existsSync(path.join(project, dir, 'skills', SKILL_NAME, 'SKILL.md'))).toBe(true)
+      expect(existsSync(path.join(project, '.claude'))).toBe(false)
+      expect(existsSync(path.join(project, '.workbuddy'))).toBe(false)
+      expect(result.stderr).not.toContain('DEP0190')
+    } finally { rmSync(sandbox, { recursive: true, force: true }) }
   })
 
   it('--skills-only 跳过指向项目外的 skills 符号链接', () => {

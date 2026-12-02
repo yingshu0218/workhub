@@ -145,8 +145,8 @@ export class ConfirmTokenStore {
  *
  * @param {object} opts
  * @param {string} opts.token  接入 token（必须匹配，否则 initialize/tools 一律拒绝）
- * @param {() => Promise<Array<{name:string, description?:string, risk?:string, domain?:string, inputSchema?:object}>>} opts.listTools
- *        tools/list 数据源（由浏览器侧回传的可见工具清单；白名单关闭的域不出现）
+ * @param {(principal:object|undefined) => Promise<Array<{name:string, description?:string, risk?:string, domain?:string, inputSchema?:object}>>} opts.listTools
+ *        当前已核验身份的工具清单
  * @param {(name:string, args:object, meta:object) => Promise<{ok:boolean, data?:unknown, error?:string}>} opts.callTool
  *        转发给浏览器 agentOps 执行
  * @param {ConfirmTokenStore} [opts.confirmStore]
@@ -172,28 +172,35 @@ export function createMcpRouter({
   authorizeToken,
 } = {}) {
   /** 每个会话的鉴权态：initialize 时校验 token */
-  async function handleInitialize(params, ctx) {
+  async function authenticateSession(params, ctx) {
     const provided = params?.accessToken ?? params?.token
+    const attempt = {}
+    ctx.authAttempt = attempt
     ctx.authed=false;delete ctx.principal;delete ctx.accessToken
-    if(typeof provided!=='string' || !provided.trim())return {error:rpcError(null,-32001,'接入 token 缺失或为空')}
+    if(typeof provided!=='string' || !provided.trim())return '接入 token 缺失或为空'
     if (authorizeToken) {
-      try { ctx.principal = await authorizeToken(provided); ctx.accessToken = provided } catch (_) { return { error: rpcError(null,-32001,'Agent 凭据无效、已撤销或过期') } }
+      let principal
+      try { principal = await authorizeToken(provided) } catch (_) { return 'Agent 凭据无效、已撤销或过期' }
+      if (ctx.authAttempt !== attempt) return '连接鉴权已变化'
+      ctx.principal = principal
     } else if (!safeEqual(provided ?? '', token)) {
-      return { error: rpcError(null, -32001, '接入 token 无效：Agent 连接必须携带 relay 启动时生成的 token') }
+      return '接入 token 无效：Agent 连接必须携带 relay 启动时生成的 token'
     }
-    ctx.accessToken=provided
+    ctx.accessToken = provided
+    ctx.authed = true
+  }
+
+  function initializeResult(params) {
     // 版本协商：客户端要的版本受支持就照回（否则回缺省），让 Streamable HTTP 客户端走对分支
     const requested = typeof params?.protocolVersion === 'string' ? params.protocolVersion : ''
     const negotiated = SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSION
     return {
-      result: {
         protocolVersion: negotiated,
         // `listChanged: false` 是**如实声明**：没有任何传输实现推送 tools/list_changed
         //（HTTP 是 stateless、WS/stdio 也没有主动下发路径）。声明 true 会让客户端等一个
         // 永远不会来的通知，从而不刷新工具清单 —— 虚报能力比不声明更糟。
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'workhub-agentops-relay', version: '0.1.0' },
-      },
     }
   }
 
@@ -203,7 +210,7 @@ export function createMcpRouter({
    * @param {object} ctx 会话上下文（含 authed 标记；跨消息保持）
    * @returns {Promise<object|null>} 通知类消息返回 null
    */
-  async function handle(msg, ctx = {}) {
+  async function handle(msg, ctx = {}, verifiedHttp = false) {
     const { id = null, method, params } = msg || {}
     if (typeof method !== 'string') {
       return rpcError(id, -32600, 'Invalid Request：缺少 method')
@@ -212,16 +219,21 @@ export function createMcpRouter({
     if (method !== 'initialize' && !ctx.authed) {
       return rpcError(id, -32001, '未鉴权：请先 initialize 并携带有效 accessToken')
     }
-    if (method !== 'initialize' && authorizeToken) {
-      try { ctx.principal = await authorizeToken(ctx.accessToken) } catch (_) { ctx.authed=false;return rpcError(id,-32001,'Agent 凭据无效、已撤销或过期') }
+    let principal = ctx.principal
+    if (method !== 'initialize' && authorizeToken && !verifiedHttp) {
+      const { accessToken, authAttempt } = ctx
+      try { principal = await authorizeToken(accessToken) }
+      catch (_) {
+        if (ctx.authAttempt === authAttempt) ctx.authed = false
+        return rpcError(id, -32001, 'Agent 凭据无效、已撤销或过期')
+      }
+      if (ctx.authAttempt !== authAttempt || !ctx.authed) return rpcError(id, -32001, '连接鉴权已变化')
     }
 
     switch (method) {
       case 'initialize': {
-        const r = await handleInitialize(params, ctx)
-        if (r.error) return { ...r.error, id }
-        ctx.authed = true
-        return rpcResult(id, r.result)
+        const error = verifiedHttp ? undefined : await authenticateSession(params, ctx)
+        return error ? rpcError(id, -32001, error) : rpcResult(id, initializeResult(params))
       }
       case 'notifications/initialized':
       case 'initialized':
@@ -238,7 +250,7 @@ export function createMcpRouter({
         // Agent 一调 `tools/list` 就把**整个站点**一起打崩，且 Agent 侧只看到连接断开。
         let tools
         try {
-          tools = await listTools(ctx.principal)
+          tools = await listTools(principal)
         } catch (e) {
           log(`[relay] listTools 失败：${e?.message ?? e}`)
           return rpcError(id, -32001, `工具清单不可用：${e?.message ?? String(e)}`)
@@ -249,7 +261,11 @@ export function createMcpRouter({
             description: t.description ?? '',
             inputSchema: t.inputSchema ?? { type: 'object' },
             // 风险级与域随工具下发：Agent 据此决定是否先 preview（§四.4 / §10.1）
-            annotations: { risk: t.risk ?? 'low', domain: t.domain ?? 'unknown' },
+            annotations: {
+              risk: t.risk ?? 'low',
+              domain: t.domain ?? 'unknown',
+              ...(typeof t.readOnlyHint === 'boolean' ? { readOnlyHint: t.readOnlyHint } : {}),
+            },
           })),
         })
       }
@@ -267,7 +283,7 @@ export function createMcpRouter({
         //   ② relay --dev：把「预览」与「签发」并成一步，供本地联调/自动化跑通
         //      preview → confirm → execute 全链路（非 dev 一律不签发，防被静默绕过确认）。
         if (['clientId','ownerId','agentKey','capabilities','principal'].some(k=>Object.hasOwn(args,k)))return rpcResult(id,{content:[{type:'text',text:'FORBIDDEN: 工具参数不能声明调用身份或能力'}],isError:true})
-        const meta = { clientId: ctx.principal?.clientId, capabilities: ctx.principal?.capabilities, agentKey: ctx.principal?.agentKey }
+        const meta = { clientId: principal?.clientId, capabilities: principal?.capabilities, agentKey: principal?.agentKey }
         for(const field of ['confirmToken','requestId','generation']){
           const values=[args[field],params?.[field],params?._meta?.[field]].filter(v=>v!==undefined)
           if(values.some(v=>v!==values[0]))return rpcResult(id,{content:[{type:'text',text:'REQUEST_CONTEXT_CONFLICT: '+field}],isError:true})
@@ -292,7 +308,7 @@ export function createMcpRouter({
           res = await callTool(name, args, meta)
           // dev 模式：给预览响应补一张一次性票据，让自动化能继续走 execute。
           // 非 dev 下不补 —— 否则「预览」等同于「自动确认」，把风险确认闸门架空。
-          if (autoIssueConfirm && res?.ok === true && res.data && res.data.preview === true) {
+          if (autoIssueConfirm && !meta.agentKey && res?.ok === true && res.data && res.data.preview === true) {
             const issued = confirmStore.issue({ tool: name, args, dev: true })
             res = { ...res, data: { ...res.data, ...issued } }
           }
@@ -334,5 +350,7 @@ export function createMcpRouter({
     return confirmStore.issue(meta)
   }
 
-  return { handle, issueConfirm, confirmStore, token }
+  // HTTP 宿主已从同一请求的 Authorization 验证凭据。每条消息只共享这次的核验结果。
+  const handleVerifiedHttp = (msg, principal) => handle(msg, { authed: true, principal }, true)
+  return { handle, handleVerifiedHttp, issueConfirm, confirmStore, token }
 }

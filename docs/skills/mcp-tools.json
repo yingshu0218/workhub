@@ -6,11 +6,11 @@
     "2024-11-05",
     "2025-03-26"
   ],
-  "toolCount": 57,
+  "toolCount": 50,
   "tools": [
     {
       "name": "fin_recordTransaction",
-      "description": "记一笔收支流水（财务记账）",
+      "description": "记一笔收支流水（财务记账）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -161,7 +161,7 @@
       "annotations": {
         "risk": "medium",
         "domain": "fin",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": [
         "transaction:created"
@@ -169,7 +169,7 @@
     },
     {
       "name": "fin_createLedger",
-      "description": "新建账本",
+      "description": "新建账本。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -223,13 +223,13 @@
       "annotations": {
         "risk": "low",
         "domain": "fin",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "crm_createCustomer",
-      "description": "新建 CRM 客户（可含首联初始化）",
+      "description": "新建 CRM 客户（可含首联初始化）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -316,13 +316,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "crm",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "crm_addInteraction",
-      "description": "记一条客户沟通日志（原子刷新最近联系时间）",
+      "description": "记一条客户沟通日志（原子刷新最近联系时间）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -359,7 +359,7 @@
       "annotations": {
         "risk": "medium",
         "domain": "crm",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": [
         "customer:contacted"
@@ -367,7 +367,7 @@
     },
     {
       "name": "crm_addRelation",
-      "description": "维护客户关系（canonical relation link）",
+      "description": "维护客户关系（canonical relation link）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -412,13 +412,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "crm",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "link_link",
-      "description": "建立原子间关联（links 表，related / relation）",
+      "description": "建立原子间关联（links 表，related / relation）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -496,13 +496,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "link",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "link_unlink",
-      "description": "解除原子间关联（幂等）",
+      "description": "解除原子间关联（幂等）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -580,13 +580,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "link",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "todo_createTodo",
-      "description": "新建待办（正文首行即标题）",
+      "description": "新建待办（正文首行即标题）。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -647,13 +647,13 @@
       "annotations": {
         "risk": "low",
         "domain": "todo",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "todo_completeTodo",
-      "description": "把待办标记为完成（或取消完成）",
+      "description": "把待办标记为完成（或取消完成）。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -684,13 +684,13 @@
       "annotations": {
         "risk": "low",
         "domain": "todo",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "todo_updateTodo",
-      "description": "编辑待办（正文/优先级/截止时间/关联）",
+      "description": "编辑待办（正文/优先级/截止时间/关联）。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -756,13 +756,13 @@
       "annotations": {
         "risk": "low",
         "domain": "todo",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "todo_deleteTodo",
-      "description": "删除待办（不可逆，顺带解绑流水关联）",
+      "description": "删除待办（不可逆，顺带解绑流水关联）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -789,13 +789,13 @@
       "annotations": {
         "risk": "high",
         "domain": "todo",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "crm_updateCustomer",
-      "description": "编辑客户档案（姓名/公司/职位/健康分档位/联系方式）",
+      "description": "编辑客户档案（姓名/公司/职位/健康分档位/联系方式）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -870,13 +870,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "crm",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "project_createProject",
-      "description": "新建项目",
+      "description": "新建项目。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -924,13 +924,13 @@
       "annotations": {
         "risk": "low",
         "domain": "project",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "project_updateProject",
-      "description": "编辑项目（改名/归档/搁置/挂靠客户/预算）",
+      "description": "编辑项目（改名/归档/搁置/挂靠客户/预算）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -980,13 +980,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "project",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "note_createNote",
-      "description": "新建笔记",
+      "description": "新建笔记。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1030,13 +1030,13 @@
       "annotations": {
         "risk": "low",
         "domain": "note",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "note_updateNote",
-      "description": "编辑笔记（标题/正文/标签/归属）",
+      "description": "编辑笔记（标题/正文/标签/归属）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1081,13 +1081,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "note",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "note_createFolder",
-      "description": "新建笔记文件夹",
+      "description": "新建笔记文件夹。直写使用稳定 requestId 和 generation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1114,13 +1114,13 @@
       "annotations": {
         "risk": "low",
         "domain": "note",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "fin_updateTransaction",
-      "description": "编辑流水（金额/类型/日期/账本/状态/关联）",
+      "description": "编辑流水（金额/类型/日期/账本/状态/关联）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1270,13 +1270,13 @@
       "annotations": {
         "risk": "medium",
         "domain": "fin",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "fin_deleteTransaction",
-      "description": "删除流水（不可逆，级联清凭证存根）",
+      "description": "删除流水（不可逆，级联清凭证存根）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1303,13 +1303,13 @@
       "annotations": {
         "risk": "high",
         "domain": "fin",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "note_deleteNote",
-      "description": "删除笔记（不可逆）",
+      "description": "删除笔记（不可逆）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1336,13 +1336,13 @@
       "annotations": {
         "risk": "high",
         "domain": "note",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "crm_deleteCustomer",
-      "description": "删除客户（不可逆，级联日志 + 解绑四表 + 清关系）",
+      "description": "删除客户（不可逆，级联日志 + 解绑四表 + 清关系）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1369,13 +1369,13 @@
       "annotations": {
         "risk": "high",
         "domain": "crm",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "project_deleteProject",
-      "description": "删除项目（不可逆，级联里程碑 + 解绑四表）",
+      "description": "删除项目（不可逆，级联里程碑 + 解绑四表）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1402,7 +1402,7 @@
       "annotations": {
         "risk": "high",
         "domain": "project",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
@@ -1427,13 +1427,46 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
+      },
+      "events": []
+    },
+    {
+      "name": "commit_operation",
+      "description": "原子提交用户已确认的个人计划，返回持久回执。按原预览风险确认后携票提交。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "string"
+          },
+          "previewId": {
+            "type": "string"
+          },
+          "confirmToken": {
+            "type": "string",
+            "description": "首次提交须携有效票据。无票时只可核对原已提交回执。"
+          }
+        },
+        "required": [
+          "requestId",
+          "generation",
+          "previewId"
+        ]
+      },
+      "annotations": {
+        "risk": "high",
+        "domain": "read",
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "preview_capture",
-      "description": "预览新增活动及其联系人、事项、待办和收支的整组录入计划",
+      "description": "预览新增活动及其联系人、事项、待办和收支的整组录入计划。返回本次风险和提交提示。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1795,45 +1828,13 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
-      },
-      "events": []
-    },
-    {
-      "name": "commit_capture",
-      "description": "提交已确认的活动录入计划",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "string"
-          },
-          "previewId": {
-            "type": "string"
-          },
-          "confirmToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "requestId",
-          "generation",
-          "previewId"
-        ]
-      },
-      "annotations": {
-        "risk": "medium",
-        "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "preview_amend",
-      "description": "预览对一组既有记录的修正计划",
+      "description": "预览对一组既有记录的修正计划。返回本次风险和提交提示。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1857,8 +1858,8 @@
                         "activities",
                         "customers",
                         "projects",
-                        "transactions",
                         "todos",
+                        "transactions",
                         "notes",
                         "attachments"
                       ]
@@ -1909,45 +1910,13 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
-      },
-      "events": []
-    },
-    {
-      "name": "commit_amend",
-      "description": "提交已确认的整组记录修改",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "string"
-          },
-          "previewId": {
-            "type": "string"
-          },
-          "confirmToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "requestId",
-          "generation",
-          "previewId"
-        ]
-      },
-      "annotations": {
-        "risk": "medium",
-        "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "preview_undo",
-      "description": "预览撤销一项已提交操作会恢复或重做的变化",
+      "description": "预览撤销一项已提交操作会恢复或重做的变化。返回本次风险和提交提示。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1984,45 +1953,13 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
-      },
-      "events": []
-    },
-    {
-      "name": "commit_undo",
-      "description": "提交已确认的操作撤销计划",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "string"
-          },
-          "previewId": {
-            "type": "string"
-          },
-          "confirmToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "requestId",
-          "generation",
-          "previewId"
-        ]
-      },
-      "annotations": {
-        "risk": "high",
-        "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "preview_merge",
-      "description": "预览合并两个联系人及其关联迁移；当前不支持合并项目/事项",
+      "description": "预览合并两个联系人及其关联迁移；当前不支持合并项目/事项。返回本次风险和提交提示。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2065,45 +2002,13 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
-      },
-      "events": []
-    },
-    {
-      "name": "commit_merge",
-      "description": "提交已确认的联系人合并计划",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "string"
-          },
-          "previewId": {
-            "type": "string"
-          },
-          "confirmToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "requestId",
-          "generation",
-          "previewId"
-        ]
-      },
-      "annotations": {
-        "risk": "high",
-        "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "preview_delete",
-      "description": "预览删除指定记录及其级联、解绑影响",
+      "description": "预览删除指定记录及其级联、解绑影响。返回本次风险和提交提示。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2127,8 +2032,8 @@
                         "activities",
                         "customers",
                         "projects",
-                        "transactions",
                         "todos",
+                        "transactions",
                         "notes",
                         "attachments"
                       ]
@@ -2162,45 +2067,13 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
-      },
-      "events": []
-    },
-    {
-      "name": "commit_delete",
-      "description": "提交已确认的删除计划",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "string"
-          },
-          "previewId": {
-            "type": "string"
-          },
-          "confirmToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "requestId",
-          "generation",
-          "previewId"
-        ]
-      },
-      "annotations": {
-        "risk": "high",
-        "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
     {
       "name": "preview_purge",
-      "description": "预览永久清理指定记录及其级联影响；目标可包含活动记录",
+      "description": "预览永久清理指定记录及其级联影响；目标可包含活动记录。返回本次风险和提交提示。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2224,8 +2097,8 @@
                         "activities",
                         "customers",
                         "projects",
-                        "transactions",
                         "todos",
+                        "transactions",
                         "notes",
                         "attachments"
                       ]
@@ -2259,39 +2132,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": false
-      },
-      "events": []
-    },
-    {
-      "name": "commit_purge",
-      "description": "提交已确认的永久清理计划",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "string"
-          },
-          "previewId": {
-            "type": "string"
-          },
-          "confirmToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "requestId",
-          "generation",
-          "previewId"
-        ]
-      },
-      "annotations": {
-        "risk": "high",
-        "domain": "read",
-        "readOnly": false
+        "readOnlyHint": false
       },
       "events": []
     },
@@ -2325,13 +2166,13 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
     {
       "name": "searchEntities",
-      "description": "兼容全局搜索（活动/客户/待办/流水/笔记/项目）；独立配对 Agent 当前不能调用，请使用按域查询工具",
+      "description": "兼容全局搜索（活动、客户、待办、流水、笔记、项目），供旧共享路径使用",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2360,7 +2201,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2381,7 +2222,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2437,47 +2278,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
-      },
-      "events": []
-    },
-    {
-      "name": "listTodos",
-      "description": "列待办",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "todo",
-              "done"
-            ]
-          },
-          "priority": {
-            "type": "string",
-            "enum": [
-              "high",
-              "mid",
-              "low",
-              "none",
-              "P1",
-              "P2",
-              "P3"
-            ]
-          },
-          "customerId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          }
-        }
-      },
-      "annotations": {
-        "risk": "low",
-        "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2491,7 +2292,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2505,7 +2306,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2531,7 +2332,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2558,7 +2359,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2572,7 +2373,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2615,7 +2416,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2625,14 +2426,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -2645,143 +2438,18 @@
           "id": {
             "type": "string"
           },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
           "query": {
             "type": "string"
           },
           "identity": {
             "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
         }
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2791,14 +2459,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -2811,143 +2471,15 @@
           "id": {
             "type": "string"
           },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
           "query": {
             "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
         }
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -2957,14 +2489,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -2973,53 +2497,6 @@
           },
           "limit": {
             "type": "number"
-          },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
           },
           "from": {
             "anyOf": [
@@ -3044,133 +2521,13 @@
           "timeZone": {
             "type": "string"
           },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
-          }
-        }
-      },
-      "annotations": {
-        "risk": "low",
-        "domain": "read",
-        "readOnly": true
-      },
-      "events": []
-    },
-    {
-      "name": "get_activity",
-      "description": "读取一条活动详情、允许读取的正文片段与关联摘要",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
-          "generation": {
-            "type": "string"
-          },
-          "cursor": {
-            "type": "string"
-          },
-          "limit": {
-            "type": "number"
-          },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
           "contactId": {
             "type": "string"
           },
           "topicId": {
+            "type": "string"
+          },
+          "q": {
             "type": "string"
           },
           "category": {
@@ -3183,103 +2540,13 @@
               "task_change",
               "legacy_finance"
             ]
-          },
-          "q": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
         }
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -3289,14 +2556,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -3306,146 +2565,24 @@
           "limit": {
             "type": "number"
           },
-          "id": {
-            "type": "string"
-          },
           "operationId": {
             "type": "string"
           },
           "requestId": {
             "type": "string"
           },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
+          "view": {
             "type": "string",
             "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
+              "effects"
             ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
         }
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -3455,14 +2592,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -3472,146 +2601,21 @@
           "limit": {
             "type": "number"
           },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "referenceAt": {
-            "type": "number"
-          },
           "status": {
-            "type": "string"
-          },
-          "type": {
             "type": "string",
             "enum": [
-              "income",
-              "expense"
+              "awaiting_confirmation",
+              "committed",
+              "cancelled",
+              "expired"
             ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
         }
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -3621,14 +2625,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -3637,53 +2633,6 @@
           },
           "limit": {
             "type": "number"
-          },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
           },
           "from": {
             "anyOf": [
@@ -3708,76 +2657,18 @@
           "timeZone": {
             "type": "string"
           },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
+          "id": {
             "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
-        }
+        },
+        "required": [
+          "id"
+        ]
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -3787,14 +2678,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -3804,91 +2687,41 @@
           "limit": {
             "type": "number"
           },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
           "contactId": {
             "type": "string"
           },
           "topicId": {
             "type": "string"
           },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
           "q": {
             "type": "string"
           },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
+          "customerId": {
             "type": "string"
           },
-          "referenceAt": {
-            "type": "number"
+          "projectId": {
+            "type": "string"
           },
           "status": {
-            "type": "string"
-          },
-          "type": {
             "type": "string",
             "enum": [
-              "income",
-              "expense"
+              "todo",
+              "done",
+              "voided",
+              "all"
             ]
           },
-          "ledgerId": {
-            "type": "string"
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "mid",
+              "low",
+              "none",
+              "P1",
+              "P2",
+              "P3"
+            ]
           },
           "due": {
             "type": "string",
@@ -3899,43 +2732,17 @@
               "all"
             ]
           },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
+          "undatedLast": {
             "type": "boolean"
           },
-          "sourceOffset": {
-            "type": "number"
+          "timeZone": {
+            "type": "string",
+            "enum": [
+              "Asia/Shanghai",
+              "UTC"
+            ]
           },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
+          "referenceAt": {
             "type": "number"
           }
         }
@@ -3943,7 +2750,7 @@
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -3953,14 +2760,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -3970,51 +2769,10 @@
           "limit": {
             "type": "number"
           },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
           "contactId": {
             "type": "string"
           },
           "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
             "type": "string"
           },
           "from": {
@@ -4040,8 +2798,8 @@
           "timeZone": {
             "type": "string"
           },
-          "referenceAt": {
-            "type": "number"
+          "q": {
+            "type": "string"
           },
           "status": {
             "type": "string"
@@ -4055,61 +2813,13 @@
           },
           "ledgerId": {
             "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
         }
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -4119,14 +2829,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -4135,21 +2837,6 @@
           },
           "limit": {
             "type": "number"
-          },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
           },
           "table": {
             "type": "string",
@@ -4163,85 +2850,15 @@
               "attachments"
             ]
           },
-          "contactId": {
+          "id": {
             "type": "string"
           },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
+          "view": {
             "type": "string",
             "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
+              "relations",
+              "history"
             ]
-          },
-          "q": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "timeZone": {
-            "type": "string"
-          },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "income",
-              "expense"
-            ]
-          },
-          "ledgerId": {
-            "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
-          },
-          "depth": {
-            "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
           },
           "fields": {
             "type": "array",
@@ -4267,15 +2884,28 @@
           "bodyLimit": {
             "type": "number"
           },
+          "includeSource": {
+            "type": "boolean"
+          },
+          "sourceOffset": {
+            "type": "number"
+          },
+          "sourceLimit": {
+            "type": "number"
+          },
           "revision": {
             "type": "number"
           }
-        }
+        },
+        "required": [
+          "table",
+          "id"
+        ]
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     },
@@ -4285,14 +2915,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "relations",
-              "history",
-              "effects"
-            ]
-          },
           "generation": {
             "type": "string"
           },
@@ -4301,53 +2923,6 @@
           },
           "limit": {
             "type": "number"
-          },
-          "id": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "query": {
-            "type": "string"
-          },
-          "identity": {
-            "type": "string"
-          },
-          "table": {
-            "type": "string",
-            "enum": [
-              "activities",
-              "customers",
-              "projects",
-              "todos",
-              "transactions",
-              "notes",
-              "attachments"
-            ]
-          },
-          "contactId": {
-            "type": "string"
-          },
-          "topicId": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "sourceType": {
-            "type": "string",
-            "enum": [
-              "activity",
-              "task_change",
-              "legacy_finance"
-            ]
-          },
-          "q": {
-            "type": "string"
           },
           "from": {
             "anyOf": [
@@ -4372,76 +2947,33 @@
           "timeZone": {
             "type": "string"
           },
-          "referenceAt": {
-            "type": "number"
-          },
-          "status": {
-            "type": "string"
-          },
-          "type": {
+          "table": {
             "type": "string",
             "enum": [
-              "income",
-              "expense"
+              "activities",
+              "customers",
+              "projects",
+              "todos",
+              "transactions",
+              "notes",
+              "attachments"
             ]
           },
-          "ledgerId": {
+          "id": {
             "type": "string"
-          },
-          "due": {
-            "type": "string",
-            "enum": [
-              "undated",
-              "today",
-              "overdue",
-              "all"
-            ]
           },
           "depth": {
             "type": "number"
-          },
-          "includeSource": {
-            "type": "boolean"
-          },
-          "sourceOffset": {
-            "type": "number"
-          },
-          "sourceLimit": {
-            "type": "number"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "summary",
-                "desc",
-                "note",
-                "phone",
-                "email",
-                "wechat",
-                "address",
-                "company",
-                "title"
-              ]
-            }
-          },
-          "bodyOffset": {
-            "type": "number"
-          },
-          "bodyLimit": {
-            "type": "number"
-          },
-          "revision": {
-            "type": "number"
           }
-        }
+        },
+        "required": [
+          "id"
+        ]
       },
       "annotations": {
         "risk": "low",
         "domain": "read",
-        "readOnly": true
+        "readOnlyHint": true
       },
       "events": []
     }

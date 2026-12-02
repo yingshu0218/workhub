@@ -17,11 +17,7 @@ import { db } from '@/db/db'
 import {
   customerRepo,
   todoRepo,
-  habitRepo,
-  checkinHabit,
-  habitLogId,
   deleteCustomerCascade,
-  deleteHabitCascade,
 } from '@/repositories'
 import { linkAtoms, linksTo, linksOf } from '@/repositories/links'
 import { deleteTodoCascade } from '@/modules/todo/cascade'
@@ -55,21 +51,6 @@ async function seedTodo(id: string): Promise<void> {
     desc: '',
     priority: 'mid',
     status: 'todo',
-    createdAt: Date.now(),
-  })
-}
-
-async function seedHabit(id: string): Promise<void> {
-  await habitRepo.put({
-    id,
-    name: `习惯${id}`,
-    icon: 'star',
-    color: '#004ac6',
-    category: '生活',
-    schedule: '每日',
-    targetMinutes: 10,
-    motivationNote: '',
-    crossModuleSync: false,
     createdAt: Date.now(),
   })
 }
@@ -109,24 +90,23 @@ describe('删除即解绑（关联层）：cascade 同事务墓碑化 links', ()
     expect(await linksTo('customers', 'cus-1')).toHaveLength(1)
   })
 
-  it('habit 级联：子记录端点（habitLogs）一并清扫，随根恢复复活', async () => {
-    await seedHabit('h1')
+  it('恢复旧习惯快照时一并恢复打卡与其关联', async () => {
     await seedCustomer('cus-1')
-    await checkinHabit('h1', '2026-10-25')
-    const logId = habitLogId('h1', '2026-10-25')
-    // link 的 from 端点是打卡日志（子记录）：删除习惯时它必须跟着墓碑化
-    const linkId = await linkAtoms({
-      from: { type: 'habitLogs', id: logId },
-      to: { type: 'customers', id: 'cus-1' },
-      kind: 'related',
+    const logId = 'historic-log'
+    const linkId = 'historic-log-link'
+    const tombstone = { createdAt: 1, updatedAt: 2, deletedAt: 2, deleted: 1, rev: 2 } as const
+    await db.habits.put({
+      ...tombstone, id: 'h1', name: '旧习惯',
+      trashSnapshot: { children: [{ table: 'habitLogs', id: logId }], links: [], cascadeLinkIds: [linkId] },
+    } as never)
+    await db.habitLogs.put({ ...tombstone, id: logId, habitId: 'h1', date: '2026-10-25', completedAt: 1 })
+    await db.links.put({
+      ...tombstone, id: linkId, fromType: 'habitLogs', fromId: logId,
+      toType: 'customers', toId: 'cus-1', kind: 'related',
     })
 
-    await deleteHabitCascade('h1')
-    expect((await db.links.get(linkId))!.deleted).toBe(1)
-    expect((await db.habits.get('h1'))!.trashSnapshot?.cascadeLinkIds).toEqual([linkId])
-
     const result = await restoreTrashRecord('habits', 'h1')
-    expect(result.revivedCascadeLinks).toBe(1)
+    expect(result).toMatchObject({ restored: 2, revivedCascadeLinks: 1 })
     expect(await linksOf('habitLogs', logId)).toHaveLength(1)
   })
 

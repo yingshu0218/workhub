@@ -33,7 +33,7 @@ function agentCredentialView(r,now,currentGeneration){
 const shapes={
   activities:{id:'',rev:0,deleted:0,title:'',summary:'',occurredAt:0,occurredUntil:0,timePrecision:'',timeZone:'',recordedAt:0,category:'',tags:'[]',sourceOperationId:'',sourceTable:'',sourceId:''},
   transactions:{id:'',rev:0,deleted:0,summary:'',amountMinor:0,currency:'',type:'',status:'',occurredAt:0,ledgerId:''},
-  todos:{id:'',rev:0,deleted:0,title:'',status:'',dueAt:0,completedAt:0,voidedAt:0,priority:'',customerId:'',projectId:'',createdAt:0},
+  todos:{id:'',rev:0,deleted:0,title:'',status:'',dueAt:0,completedAt:0,voidedAt:0,priority:'',customerId:'',projectId:'',tags:'[]',createdAt:0},
   customers:{id:'',rev:0,deleted:0,name:'',aliases:'[]',preferredName:'',contactType:'',company:'',lastContactAt:0,tags:'[]',email:'',phone:'',wechat:''},
   projects:{id:'',rev:0,deleted:0,name:'',aliases:'[]',status:''},
   links:{id:'',rev:0,deleted:0,fromType:'',fromId:'',toType:'',toId:'',kind:'',meta:'{}'},
@@ -52,7 +52,7 @@ exports.scoped=e=>{try{const h=host($app,e),d=e.requestInfo().body
   const items=h.select(d.table,{...d.scope,limit:1001});if(items.length>1000)throw new Error('LIMIT_EXCEEDED: 范围超过一千条');return e.json(200,{items})
 }catch(err){return commands.error(e,err)}}
 function host(app,e){
-  commands.owner(app,e);const principal=auth.principal(app,e),cache={}
+  const principal=auth.principal(app,e),cache={}
   const get=(table,id)=>{
     const k=table+'/'+id
     if(!(k in cache)){
@@ -62,7 +62,7 @@ function host(app,e){
     return cache[k] || undefined
   }
   const select=(table,q)=>{
-    if(!['activities','customers','projects','projectMilestones','todos','todoLists','transactions','ledgers','notes','noteFolders','attachments','links','interactions','operations','operation_effects'].includes(table))throw new Error('INVALID_QUERY: '+table)
+    if(!['activities','customers','projects','projectMilestones','todos','todoLists','transactions','ledgers','notes','noteFolders','attachments','links','interactions','habits','operations','operation_effects'].includes(table))throw new Error('INVALID_QUERY: '+table)
     if(q.ids && !q.ids.length)return []
     if(q.ids?.length>400 && !q.projection){
       const all=[];for(let at=0;at<q.ids.length;at+=400)all.push(...select(table,{...q,ids:q.ids.slice(at,at+400),offset:0,limit:20001}))
@@ -79,10 +79,29 @@ function host(app,e){
     if(!/^[-\w,]+$/.test(sort) || sort.split(',').some(k=>!['id','localId','occurredAt','committedAt','dueAt','sequence','ordinal','name','updatedAt'].includes(k.replace(/^-/,''))))throw new Error('INVALID_QUERY: sort')
     const limit=Math.min(20001,Math.max(1,Number(q.limit || 50))),offset=Math.max(0,Number(q.offset || 0))
     if(q.projection && shapes[table]){
+      if(table==='todos'&&q.todoPriority){
+        params.priorities=JSON.stringify(q.todoPriority.values)
+        terms.push("COALESCE(priority,'') "+(q.todoPriority.exclude?'NOT IN':'IN')+' (SELECT value FROM json_each({:priorities}))')
+      }
+      if(table==='todos'&&q.todoDue){
+        terms.push('COALESCE(dueAt,0)'+(q.todoDue.kind==='undated'?'=0':'!=0'))
+        if(q.todoDue.kind==='dated'){
+          terms.push('dueAt<{:dueBefore}');params.dueBefore=q.todoDue.before
+          if(q.todoDue.from!==undefined){terms.push('dueAt>={:dueFrom}');params.dueFrom=q.todoDue.from}
+        }
+      }
+      const source=' FROM "'+table+'"'+(terms.length?' WHERE '+terms.join(' AND ').replace(/&&/g,' AND ').replace(/\|\|/g,' OR '):'')
+      if(q.projection==='count'){
+        const rows=arrayOf(new DynamicModel({count:0}))
+        app.db().newQuery('SELECT COUNT(*) AS count FROM (SELECT 1'+source+' LIMIT '+limit+')').bind(params).all(rows)
+        return JSON.parse(JSON.stringify(rows))
+      }
       const totals=q.projection==='totals'&&table==='transactions',shape=totals?{currency:'',incomeMinor:0,expenseMinor:0,count:0}:q.projection==='identity'?{id:'',occurredAt:0}:q.projection==='edge'?{fromId:'',toId:''}:shapes[table],fields=Object.keys(shape)
       const columns=totals?'currency,SUM(CASE WHEN type=\'income\' THEN amountMinor ELSE 0 END) AS incomeMinor,SUM(CASE WHEN type=\'expense\' THEN amountMinor ELSE 0 END) AS expenseMinor,COUNT(*) AS count':fields.map(k=>{if(k==='id')return (table==='operations'?'id':'localId')+' AS id';if(table==='operations'&&k==='expired')return "CASE WHEN json_extract(result,'$.cancellationReason')='expired' THEN 1 ELSE 0 END AS expired";params['default_'+k]=shape[k];const value='COALESCE("'+k+'",{:default_'+k+'})';return (k==='summary'?'substr('+value+',1,501)':value)+' AS "'+k+'"'}).join(',')
-      const source=' FROM "'+table+'"'+(terms.length?' WHERE '+terms.join(' AND ').replace(/&&/g,' AND ').replace(/\|\|/g,' OR '):'')
-      const sql=q.projection==='grouped'&&table==='activities'?'SELECT DISTINCT toId AS id FROM links WHERE fromType=\'activities\' AND toType=\'transactions\' AND deleted=0 AND fromId IN (SELECT localId'+source+') ORDER BY toId LIMIT '+limit:'SELECT '+columns+source+(totals?' GROUP BY currency ORDER BY currency':' ORDER BY '+sort.split(',').map(k=>'"'+k.replace(/^-/,'')+'" '+(k[0]==='-'?'DESC':'ASC')).join(','))+' LIMIT '+limit+' OFFSET '+offset
+      const order=sort.split(',').map(k=>'"'+k.replace(/^-/,'')+'" '+(k[0]==='-'?'DESC':'ASC')).join(',')
+      // 统一保留截止时间和业务 ID 的排序，旧清单可显式将无截止日期的记录排在后面。
+      const orderWithUndatedLast=table==='todos'&&q.todoUndatedLast===true?'(COALESCE(dueAt,0)=0),'+order:order
+      const sql=q.projection==='grouped'&&table==='activities'?'SELECT DISTINCT toId AS id FROM links WHERE fromType=\'activities\' AND toType=\'transactions\' AND deleted=0 AND fromId IN (SELECT localId'+source+') ORDER BY toId LIMIT '+limit:'SELECT '+columns+source+(totals?' GROUP BY currency ORDER BY currency':' ORDER BY '+orderWithUndatedLast)+' LIMIT '+limit+' OFFSET '+offset
       const rows=arrayOf(new DynamicModel(q.projection==='grouped'?{id:''}:shape));app.db().newQuery(sql).bind(params).all(rows)
       return JSON.parse(JSON.stringify(rows)).map(row=>{for(const field of scopes.JSON_FIELDS_BY_TABLE[table] || [])if(field in row)row[field]=scopes.decodePbJson(row[field]);return row})
     }
@@ -125,6 +144,15 @@ function canCancelOperation(h,row,generation){
 function operationStatus(row){
   return row.status==='cancelled' && (row.expired===1 || row.result?.cancellationReason==='expired')?'expired':row.status
 }
+function boundedReceipt(h, value, redacted){
+  const receipt=auth.receipt(h.principal,value)
+  if(!receipt)return null
+  const changes=receipt.changes || []
+  receipt.changesTruncated=changes.length>100
+  receipt.changes=changes.slice(0,100).map(c=>({table:c.table,id:c.id,redacted:c.redacted || false,record:c.row?core.projectRecord(h,c.table,c.row):null}))
+  receipt.result={committed:true,redacted:redacted ?? changes.some(c=>c.redacted)}
+  return receipt
+}
 function relatedRows(h,table,id){
   return core.personalLinks(h,table,id).map(l=>{const r=core.otherEndpoint(l,table,id),target=h.can(r.table)?h.get(r.table,r.id):null;return target&&!target.deleted?{...core.projectRecord(h,r.table,target),kind:l.kind,evidence:l.meta?.sourceActivityId&&h.can('activities')?{activityId:l.meta.sourceActivityId}:null}:null}).filter(Boolean)
 }
@@ -156,8 +184,8 @@ exports.query=e=>{
       const {h,offset,limit,envelope}=context(app,e,d,name)
       if(name==='resolve_contacts' || name==='resolve_topics'){result=envelope([],false,core.resolvePersonal(h,name==='resolve_contacts'?'customers':'projects',d));return}
       if(name==='search_activities'){const all=core.eventFeed(h,d,offset+limit+1);result=envelope(all.slice(offset,offset+limit),all.length>offset+limit);return}
-      if(name==='get_activity' || name==='get_record'){
-        const table=name==='get_activity'?'activities':String(d.table);if(!h.can(table))throw new Error('FORBIDDEN: '+table)
+      if(name==='get_record'){
+        const table=String(d.table);if(!h.can(table))throw new Error('FORBIDDEN: '+table)
         let row=h.get(table,String(d.id))
         if(!row && table==='activities'){const rows=h.select('activities',{where:{sourceTable:'interactions',sourceId:String(d.id)},limit:1});row=rows[0]}
         if(!row || row.deleted)throw new Error('NOT_FOUND: '+table+'/'+d.id)
@@ -168,7 +196,13 @@ exports.query=e=>{
         const r=expanded(h,table,row,d)
         result=envelope([r],false);return
       }
-      if(name==='query_tasks'){const rows=core.taskRows(h,d);result=envelope(rows.slice(offset,offset+limit).map(r=>core.projectRecord(h,'todos',r)),rows.length>offset+limit,{totalMatched:rows.length});return}
+      if(name==='query_tasks'){
+        const selection=core.taskSelection(h,d)
+        const totalMatched=h.select('todos',{...selection,projection:'count',limit:20001})[0]?.count || 0
+        if(totalMatched>20000)throw new Error('LIMIT_EXCEEDED: 请缩小待办范围')
+        const rows=offset<totalMatched?h.select('todos',{...selection,offset,limit}):[]
+        result=envelope(rows.map(r=>core.projectRecord(h,'todos',r)),offset+rows.length<totalMatched,{totalMatched});return
+      }
       if(name==='query_finance'){
         const selection=core.financeSelection(h,d),groups=h.select('transactions',{...selection,projection:'totals',limit:4}),totals={};let count=0
         for(const group of groups){if(!Number.isSafeInteger(group.incomeMinor)||!Number.isSafeInteger(group.expenseMinor))throw new Error('MONEY_RANGE: 汇总超出安全整数范围');const validated=core.financeTotals([{id:group.currency+':income',currency:group.currency,type:'income',amountMinor:group.incomeMinor},{id:group.currency+':expense',currency:group.currency,type:'expense',amountMinor:group.expenseMinor}]);totals[group.currency]={...validated[group.currency],count:group.count};count+=group.count}
@@ -204,8 +238,7 @@ exports.query=e=>{
           if(!operationOwnedByClient(h,r))throw new Error('FORBIDDEN: operation')
           const effects=h.select('operation_effects',{where:{operationId:r.id},sort:'sequence,ordinal',limit:501}).filter(x=>h.can(x.tableName))
           const effectRows=effects.map(x=>({id:x.id,table:x.tableName,recordId:x.recordId,beforeRev:x.beforeRev,afterRev:x.afterRev,action:x.action,redacted:!!x.redacted,path:core.recordPath(x.tableName,x.recordId)}))
-          const receipt=r.status==='committed'?auth.receipt(h.principal,r.result):null
-          if(receipt){receipt.changesTruncated=(receipt.changes || []).length>100;receipt.changes=(receipt.changes || []).slice(0,100).map(c=>({table:c.table,id:c.id,redacted:c.redacted || false,record:c.row?core.projectRecord(h,c.table,c.row):null}));receipt.result={committed:true,redacted:effects.some(x=>x.redacted)}}
+          const receipt=r.status==='committed'?boundedReceipt(h,r.result,effects.some(x=>x.redacted)):null
           return {id:r.id,path:core.recordPath('operations',r.id),requestId:r.requestId,status:operationStatus(r),kind:r.kind,initiator:r.clientId==='owner'?'拥有者网页':'Agent客户端',canCancel:canCancelOperation(h,r,generation),generation:r.generation,watermark:r.sequence,committedAt:r.committedAt,updatedAt:r.updatedAt,receipt,effects:effectRows.slice(0,50),effectsTruncated:effects.length>50,effectsQuery:{name:'get_operation',input:{operationId:r.id,view:'effects'}}}
         }),rows.length>limit);return
       }
@@ -245,18 +278,27 @@ exports.preview=e=>{
     });return e.json(200,result)
   }catch(err){return commands.error(e,err)}
 }
-function previewOf(operation,h){const plan=commands.json(operation.get('plan'));return {preview:true,previewId:operation.id,requestId:operation.getString('requestId'),generation:operation.getString('generation'),planFingerprint:operation.getString('planFingerprint'),kind:operation.getString('kind'),risk:['undo','purge','delete','merge'].includes(operation.getString('kind'))?'high':'medium',changes:plan.writes.map(w=>({table:w.table,id:w.id,action:w.kind,before:plan.reads.find(r=>r.table===w.table&&r.id===w.id)?.rev,after:w.kind==='put'?core.projectRecord(h,w.table,w.value):null})),result:plan.result}}
+function previewOf(operation,h){const plan=commands.json(operation.get('plan')),kind=operation.getString('kind');return {preview:true,previewId:operation.id,requestId:operation.getString('requestId'),generation:operation.getString('generation'),planFingerprint:operation.getString('planFingerprint'),kind,risk:core.PERSONAL_ACTION_RISK[kind],changes:plan.writes.map(w=>({table:w.table,id:w.id,action:w.kind,before:plan.reads.find(r=>r.table===w.table&&r.id===w.id)?.rev,after:w.kind==='put'?core.projectRecord(h,w.table,w.value):null})),result:plan.result}}
 exports.commit=e=>{
   try{const d=e.requestInfo().body;let result
     $app.runInTransaction(app=>{
       const h=host(app,e),state=commands.stateOf(app)
       if(d.generation!==state.getString('generation'))throw new Error('RECOVERY_REVIEW_REQUIRED: 世代已改变')
       const operation=commands.op(app,h.owner,d.requestId)
-      if(!operation || operation.id!==d.previewId || operation.getString('clientId')!==h.client)throw new Error('PREVIEW_REQUIRED: 预览与身份不匹配')
-      if(operation.getString('status')==='committed'){result=auth.receipt(h.principal,commands.json(operation.get('result')));return}
+      if(!operation || operation.id!==d.previewId || operation.getString('clientId')!==h.client || operation.getString('generation')!==d.generation)throw new Error('PREVIEW_REQUIRED: 预览与原请求、客户端或世代不匹配')
+      if(!Object.prototype.hasOwnProperty.call(core.PERSONAL_ACTION_RISK,operation.getString('kind')))throw new Error('PREVIEW_REQUIRED: 需要个人命令的原始预览')
+      const status=operation.getString('status')
+      if(status==='committed'){
+        const receipt=commands.json(operation.get('result'))
+        result=d.replayOnly===true?boundedReceipt(h,receipt):auth.receipt(h.principal,receipt)
+        return
+      }
+      if(status==='cancelled')throw new Error('CANCELLED: 预览已撤回或已过期，请重新预览')
+      // 丢失提交响应时只查原预览的有界回执。无需授予整组操作历史读取权。
+      if(d.replayOnly===true)throw new Error('CONFIRMATION_REQUIRED: 请求尚未提交，请按具体预览取得有效票据')
       // 由宿主 relay 核销后在受保护头传入；网页必须使用拥有者会话并显式确认相同计划。
       const proof=e.request.header.get('X-Workhub-Plan') || ''
-      if(proof!==operation.getString('planFingerprint'))throw new Error('CONFIRMATION_REQUIRED: 确认未绑定计划')
+      if(!proof||proof!==operation.getString('planFingerprint'))throw new Error('CONFIRMATION_REQUIRED: 确认未绑定计划')
       const plan=commands.json(operation.get('plan'));if(!plan)throw new Error('CANCELLED: 计划已清理')
       result=commands.apply(app,e,plan)
       result=auth.receipt(h.principal,result)
@@ -336,7 +378,7 @@ exports.verify=e=>{
     if(d.kind==='shared-transition' && d.token===undefined){commands.owner($app,e);const state=commands.stateOf($app);if(state.getString('sharedTokenGeneration')!==state.getString('generation') || !state.getFloat('sharedTokenUntil')||Date.now()>state.getFloat('sharedTokenUntil'))throw new Error('UNAUTHORIZED: 共享 token 过渡期已结束');return e.json(200,{clientId:'shared-transition',capabilities:['*'],transitionUntil:state.getFloat('sharedTokenUntil')})}
     if(d.kind!==undefined && d.kind!=='agent' || typeof d.token!=='string' || !d.token.trim())throw new Error('UNAUTHORIZED: 需要明确的非空 Agent 凭据')
     const principal=auth.agentPrincipal($app,d.token,e)
-    return e.json(200,{clientId:principal.clientId,capabilities:principal.capabilities})
+    return e.json(200,{clientId:principal.clientId,capabilities:principal.capabilities,agentDomains:principal.agentDomains})
   }catch(err){return commands.error(e,err)}
 }
 exports.cancel=e=>{

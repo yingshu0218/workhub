@@ -27,7 +27,7 @@
 
 ## 实体引用规则
 
-customerId 须来自 resolveEntity 或 searchEntities。
+使用 resolve_contacts 或 resolveEntity 返回的 id；需 crm:read 与 link:read。
 
 ## 典型说法
 
@@ -35,7 +35,7 @@ customerId 须来自 resolveEntity 或 searchEntities。
 
 ## 确认流程
 
-低风险：可直接调用。远程写操作仍须使用稳定 requestId/generation；结果未知先查询原回执再决定是否重试。
+只读查询可直接调用。
 
 ---
 _本文件由 `scripts/gen-skills.mjs` 从 `src/agent/skillSource.ts`（agentOps zod schema）自动生成，请勿手改。_

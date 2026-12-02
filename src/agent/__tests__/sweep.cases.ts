@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { McpClient, ReadEnvelope } from './e2e.harness'
+import { PERSONAL_TOOL_MAP } from '../personalTools'
 
 export type SweepRow = { tool: string; phase: string; ok: boolean; ms: number; detail: string }
 export type SweepEdge = { label: string; ok: boolean; ms: number; detail: string }
@@ -161,13 +162,17 @@ export async function runToolSweep(mcp: McpClient, deps: SweepDeps = {}): Promis
   {
     const all = await mcp.listTools()
     const tools = all.filter((t) => t.name !== 'confirm_preview')
+    const expected = deps.records ? snapshot.tools.filter(tool => {
+      const personal = PERSONAL_TOOL_MAP.get(tool.name)
+      return !personal || personal.kind === 'query'
+    }) : snapshot.tools
     // 工具数以**静态快照**为基准（快照由 gen:skills 从同一份 skillSource 生成），
     // 不写死常量 —— 否则每加一个工具都要改测试，且数字与实现漂移时无从判断谁对。
-    if (tools.length !== snapshot.tools.length) {
-      schemaDiffs.push(`下发业务工具数 ${tools.length}，静态快照 ${snapshot.tools.length}`)
+    if (tools.length !== expected.length) {
+      schemaDiffs.push(`下发业务工具数 ${tools.length}，预期 ${expected.length}`)
     }
     toolNames.push(...tools.map((t) => t.name))
-    const snapMap = new Map(snapshot.tools.map((t) => [t.name, t.inputSchema]))
+    const snapMap = new Map(expected.map((t) => [t.name, t.inputSchema]))
     for (const t of tools) {
       const snap = snapMap.get(t.name)
       if (!snap) {
@@ -296,9 +301,9 @@ export async function runToolSweep(mcp: McpClient, deps: SweepDeps = {}): Promis
       const row = await deps.records.todo(g('todoId'))
       need(row?.status === 'done', `落库 status 期望 done，实际 ${String(row?.status)}`)
     } else {
-      const t = await invoke('listTodos', { status: 'done' })
+      const t = await invoke('query_tasks', { status: 'done', limit: 50 })
       const d = t.data as ReadEnvelope<{ id: string }>
-      need(d.items?.some((i) => i.id === g('todoId')), '完成后 listTodos(status=done) 未查到')
+      need(d.items?.some((i) => i.id === g('todoId')), '完成后 query_tasks(status=done) 未查到')
     }
   })
 
@@ -331,10 +336,12 @@ export async function runToolSweep(mcp: McpClient, deps: SweepDeps = {}): Promis
     need(!('attachments' in (row ?? {})), '投影不应含 attachments')
   })
 
-  await kase('listTodos', () => ({ customerId: g('customerId') }), (r) => {
-    const d = r.data as ReadEnvelope<{ id: string }>
-    need(d.items?.some((i) => i.id === ctx.todoId), '未查到关联该客户的待办')
-  })
+  if (!deps.records) {
+    await kase('query_tasks', () => ({ customerId: g('customerId'), status: 'all', limit: 50 }), (r) => {
+      const d = r.data as ReadEnvelope<{ id: string }>
+      need(d.items?.some((i) => i.id === ctx.todoId), '未查到关联该客户的待办')
+    })
+  }
 
   await kase('listLedgers', {}, (r) => {
     const d = r.data as ReadEnvelope<{ id: string }>
@@ -400,9 +407,9 @@ export async function runToolSweep(mcp: McpClient, deps: SweepDeps = {}): Promis
       const row = await deps.records.todo(g('todoId'))
       need(row?.deleted === 1, `期望待办已软删，实际 deleted=${row?.deleted}`)
     } else {
-      const t = await invoke('listTodos', { customerId: g('customerId') })
+      const t = await invoke('query_tasks', { customerId: g('customerId'), status: 'all', limit: 50 })
       const d = t.data as ReadEnvelope<{ id: string }>
-      need(!d.items?.some((i) => i.id === ctx.todoId), '删除后 listTodos 仍能查到')
+      need(!d.items?.some((i) => i.id === ctx.todoId), '删除后 query_tasks 仍能查到')
     }
   })
 

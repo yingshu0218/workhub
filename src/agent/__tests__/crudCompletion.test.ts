@@ -4,8 +4,7 @@
  * 与 `functional.sweep.test.ts` 的分工：
  * - 遍历测试证明「每个工具都能调通」，但它只验证返回 ok 与少量读回读；
  * - 本文件锁住**容易被改坏且看不出来**的语义：
- *   ① 习惯建改旧入口退役后不能再写入；
- *   ② `fin_updateTransaction` **不得重发 `transaction:created`**（重发会让奖杯/EXP 多算一次）；
+ *   ② `fin_updateTransaction` **不得重发 `transaction:created`**；
  *   ③ 删除类工具的 `sideEffects` 计数必须**先统计后删除**（顺序写反会恒为 0，Agent 会跟用户说「无副作用」）；
  *   ④ 级联真的发生了（附件/里程碑被软删，而不是只删了主记录）。
  */
@@ -15,8 +14,6 @@ import { db } from '@/db/db'
 import { eventBus, type AppEvent } from '@/shared/eventBus'
 import { customerRepo, todoRepo, projectRepo, transactionRepo } from '@/repositories'
 import {
-  habit_createHabit,
-  habit_updateHabit,
   fin_updateTransaction,
   fin_deleteTransaction,
   note_deleteNote,
@@ -25,7 +22,7 @@ import {
   AGENT_TOOLS,
 } from '../executor'
 import { TOOL_DOMAIN, TOOL_RISK } from '../schema'
-import type { Customer, Habit, Note, Project, ProjectMilestone, Todo, Transaction } from '@/db/types'
+import type { Customer, Note, Project, ProjectMilestone, Todo, Transaction } from '@/db/types'
 
 type Captured = { event: keyof AppEvent; payload: unknown }
 
@@ -43,25 +40,6 @@ function capture(): { events: Captured[]; restore: () => void } {
       eventBus.emit = orig
     },
   }
-}
-
-function newHabit(id: string, over: Partial<Habit> = {}): Habit {
-  return {
-    id,
-    name: '晨跑',
-    icon: 'directions_run',
-    color: '#000',
-    category: '健康',
-    schedule: '每日',
-    targetMinutes: 0,
-    motivationNote: '',
-    crossModuleSync: false,
-    createdAt: 1,
-    updatedAt: 0,
-    deleted: 0,
-    rev: 0,
-    ...over,
-  } as Habit
 }
 
 function newTxn(id: string, over: Partial<Transaction> = {}): Transaction {
@@ -211,26 +189,8 @@ beforeEach(async () => {
   await db.ledgers.put({ id: 'l1', name: 'fixture', currency: 'CNY', openingBalance: 0, createdAt: 1, updatedAt: 1, rev: 1, deleted: 0 } as never)
 })
 
-describe('习惯建改旧入口退役', () => {
-  it('直接调用旧导出同样拒绝，既有习惯不变且没有事件', async () => {
-    const prior = newHabit('h1')
-    await db.habits.put(prior)
-    const cap = capture()
-    for (const result of [
-      await habit_createHabit({ name: '晨跑 30 分钟' }),
-      await habit_updateHabit({ habitId: 'h1', schedule: '工作日' }),
-    ]) {
-      expect(result.ok).toBe(false)
-      expect(result.error).toContain('FEATURE_RETIRED')
-    }
-    cap.restore()
-    expect(await db.habits.toArray()).toEqual([prior])
-    expect(cap.events).toHaveLength(0)
-  })
-})
-
 describe('fin_updateTransaction', () => {
-  it('改金额落库，且**不重发** transaction:created（防奖杯/EXP 重复计数）', async () => {
+  it('改金额落库，且**不重发** transaction:created', async () => {
     await transactionRepo.put(newTxn('t1', { amount: 2000 }))
     const cap = capture()
     const r = await fin_updateTransaction({ transactionId: 't1', amount: 1800 })

@@ -1,6 +1,6 @@
 import { isRetiredHabitTool, RETIRED_FEATURE_MESSAGE } from '@/commands/retiredFeatures'
 import { PERSONAL_TOOLS } from './personalTools'
-import { queryPersonal, previewPersonal, commitPersonal, cancelPersonal } from '@/domain/personal'
+import { queryPersonal } from '@/domain/personal'
 import { listInteractionProjection } from '@/repositories/activities'
 import { queryRows, endpointScope } from '@/storage/scoped'
 import dayjs from 'dayjs'
@@ -97,7 +97,6 @@ import {
 import {
   listTransactions,
   getCustomer,
-  listTodos,
   listLedgers,
   listHabits,
   listProjects,
@@ -107,7 +106,6 @@ import {
   searchEntities,
   listTransactionsSchema,
   getCustomerSchema,
-  listTodosSchema,
   listLedgersSchema,
   listHabitsSchema,
   listProjectsSchema,
@@ -436,16 +434,6 @@ export async function fin_createLedger(input: unknown): Promise<AgentOpResult> {
   return ok({ ledgerId: id })
 }
 
-/** 保留旧函数名只为兼容直接调用；退役后不再接触存储或发出事件。 */
-async function retiredHabitTool(input: unknown): Promise<AgentOpResult> {
-  void input
-  return err(RETIRED_FEATURE_MESSAGE)
-}
-export const habit_checkin = retiredHabitTool
-export const habit_createHabit = retiredHabitTool
-export const habit_updateHabit = retiredHabitTool
-export const habit_deleteHabit = retiredHabitTool
-
 /* ─────────────── P2 动作扩面：编辑 / 删除 / 项目 / 笔记 ─────────────── *
  * 纪律（与 P1 写工具同源）：
  * - 落库一律走已有 repository / 级联函数，不新增删除逻辑；
@@ -766,7 +754,7 @@ export async function note_createFolder(input: unknown): Promise<AgentOpResult> 
  *
  * 落库经 `saveTransactionWithAttachments`（与 UI 同一函数）：它的 create 门控按
  * 「事务开始前该 id 是否存在」判定，此处 id 恒存在 → **不会重发 `transaction:created`**
- * （否则改一次金额就触发一次奖杯/EXP 评估，属重复计数）。
+ * （否则编辑会被同步客户端当成新增事件）。
  *
  * **刻意不含附件**：附件是 Blob 通道，schema 里根本没有这个字段 —— 外部 Agent 无法构造
  * 二进制，留一个「能改附件」的入口只带来「误传清空凭证」的风险。
@@ -975,11 +963,6 @@ export function agent_listTransactions(input: unknown): Promise<AgentOpResult> {
   return wrapRead(listTransactionsSchema, listTransactions, input)
 }
 
-/** listTodos：待办查询 */
-export function agent_listTodos(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listTodosSchema, listTodos, input)
-}
-
 /** listLedgers：账本清单 */
 export function agent_listLedgers(input: unknown): Promise<AgentOpResult> {
   return wrapRead(listLedgersSchema, listLedgers, input)
@@ -1037,7 +1020,7 @@ export async function dispatchAgentTool(
   // 顺序有意为之：先判「是否注册」再判「是否在白名单内」。
   // 若先判白名单，未注册工具会得到「不在白名单内（域：未知）」这种**误导性**错误，
   // 外部 Agent 会以为是自己权限不够而反复重试，而真实原因是工具名不存在（多为模型幻觉）。
-  if (!tool) {
+  if (!Object.hasOwn(AGENT_TOOLS, name)) {
     return err(`未知工具：${name}。当前可用工具：${visibleToolNames(domains).join(', ')}`)
   }
   if (!isToolAllowed(name, domains)) {
@@ -1124,8 +1107,10 @@ export async function link_unlink(input: unknown): Promise<AgentOpResult> {
 }
 
 export const AGENT_TOOLS = {
-  ...Object.fromEntries(PERSONAL_TOOLS.map(t => [t.name, { risk: t.risk, schema: t.schema, run: async (input: unknown): Promise<AgentOpResult> => {
-    try { const parsed = t.schema.parse(input); const d = parsed as Record<string, unknown>; const data = t.kind === 'query' ? await queryPersonal(t.name, parsed) : t.kind === 'cancel' ? await cancelPersonal(d as unknown as {requestId:string;generation:string}) : t.kind === 'preview' ? await previewPersonal(t.name.slice(8), d.input, d as unknown as { requestId: string; generation: string }) : await commitPersonal(d as unknown as { requestId: string; generation: string; previewId: string; planFingerprint: string }); return { ok: true, data } } catch (e) { return { ok: false, error: (e as Error).message } }
+  // 个人预览与提交由权威宿主处理，旧浏览器桥没有核销计划指纹的执行路径。
+  ...Object.fromEntries(PERSONAL_TOOLS.filter(t => t.kind === 'query').map(t => [t.name, { risk: t.risk, schema: t.schema, run: async (input: unknown): Promise<AgentOpResult> => {
+    try { return ok(await queryPersonal(t.name, t.schema.parse(input))) }
+    catch (e) { return err((e as Error).message) }
   } }])),
   'fin_recordTransaction': { risk: TOOL_RISK['fin_recordTransaction'], schema: recordTransactionSchema, run: fin_recordTransaction },
   'link_link': { risk: TOOL_RISK['link_link'], schema: linkLinkSchema, run: link_link },
@@ -1155,7 +1140,6 @@ export const AGENT_TOOLS = {
   'searchEntities': { risk: TOOL_RISK['searchEntities'], schema: searchEntitiesSchema, run: agent_searchEntities },
   'getCustomer': { risk: TOOL_RISK['getCustomer'], schema: getCustomerSchema, run: agent_getCustomer },
   'listTransactions': { risk: TOOL_RISK['listTransactions'], schema: listTransactionsSchema, run: agent_listTransactions },
-  'listTodos': { risk: TOOL_RISK['listTodos'], schema: listTodosSchema, run: agent_listTodos },
   'listLedgers': { risk: TOOL_RISK['listLedgers'], schema: listLedgersSchema, run: agent_listLedgers },
   'listHabits': { risk: TOOL_RISK['listHabits'], schema: listHabitsSchema, run: agent_listHabits },
   'listProjects': { risk: TOOL_RISK['listProjects'], schema: listProjectsSchema, run: agent_listProjects },
@@ -1178,17 +1162,10 @@ export function visibleToolNames(domains?: Partial<Record<string, boolean>>): st
   })
 }
 
-/** 白名单内工具清单（供桥的 tools/list 使用；含风险级与幂等语义标注，§2.3） */
-export function listVisibleTools(domains?: Partial<Record<string, boolean>>) {
-  return visibleToolNames(domains).map((name) => {
-    const tool = AGENT_TOOLS[name as keyof typeof AGENT_TOOLS]
-    return { name, risk: tool.risk, domain: TOOL_DOMAIN[name] }
-  })
-}
-
 /** 调用前白名单闸门：白名单外工具一律拒绝，且不区分调用来源（§十.4 验收） */
 export function isToolAllowed(name: string, domains?: Partial<Record<string, boolean>>): boolean {
-  return visibleToolNames(domains).includes(name)
+  const domain = TOOL_DOMAIN[name]
+  return Object.hasOwn(AGENT_TOOLS, name) && Boolean(domain && (domains?.[domain] ?? DEFAULT_AI_DOMAINS[domain]))
 }
 
 // 防再犯断言（P1 复审 ①，P2 扩面后扩展为三档）：

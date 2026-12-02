@@ -84,8 +84,8 @@ function Content({
   operation: boolean
 }) {
   const query = usePersonalQuery(
-    operation ? 'get_operation' : 'get_activity',
-    operation ? (requestId ? { requestId } : { operationId: id }) : { id },
+    operation ? 'get_operation' : 'get_record',
+    operation ? (requestId ? { requestId } : { operationId: id }) : { table: 'activities', id },
   )
   const row = query.data?.items[0]
   // 远端清理、刷新失败或版本变化均销毁正文尾段；未提交输入在独立草稿中保留。
@@ -181,7 +181,8 @@ function Details({
     setBusy(true)
     setError('')
     try {
-      const response = await queryPersonal('get_activity', {
+      const response = await queryPersonal('get_record', {
+        table: 'activities',
         id: row.id,
         generation,
         revision: row.revision,

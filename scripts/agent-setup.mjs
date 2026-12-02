@@ -42,7 +42,7 @@
  * 名称 / 描述 / schema 交给 Agent。再写成逐工具技能是**重复投喂**，只会抬高每次请求的固定成本。
  * 默认只投放一份元技能（讲清授权边界、稳定请求上下文、预览确认与有界续读）。
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync, readdirSync, lstatSync, chmodSync, renameSync, unlinkSync } from 'node:fs'
+import { accessSync, constants, statSync, readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync, readdirSync, lstatSync, chmodSync, renameSync, unlinkSync } from 'node:fs'
 import { spawnSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -105,7 +105,7 @@ const LEGACY_META_SKILL_SHA256 = new Set([
 /**
  * `--skills full` 的旧投放没有安装器署名。以下摘要是在更新生成模板前，
  * 按旧 renderToolSkill 对仓库生成物逐项计算并核验的精确旧文件；只迁移字节完全相同的副本。
- * 另含 2026-11-13 退役的四个习惯写工具，摘要来自最后一版包含这些工具的提交 d03961f。
+ * 退役页同时核对带署名的已发布模板与此前未署名的版本，避免删掉用户改过的旧页。
  */
 const LEGACY_TOOL_SKILL_SHA256 = new Map(Object.entries({
   'fin-recordtransaction': '0243057fa3c12332560744d420807ab739f65c44a2443933919e3e4fc499b1d2',
@@ -132,22 +132,43 @@ const LEGACY_TOOL_SKILL_SHA256 = new Map(Object.entries({
   'project-deleteproject': '042c587aa463b6b419dfdeeef9f8377f4e1cfa69de4e9edc80d8a977bb4ed4b8',
   'cancel-operation': '69b8caa8a9cccb15ecf74ef5f19e0837cc554ce95b8cb7c831d4024ccd2beea9',
   'preview-capture': 'b05395ec06b0b9d1ad5cd7fb0c74061c9a7fc2097f260574bae7478791419519',
-  'commit-capture': '89c1eb4d4317ef817f32e1049a512e4395f61222740b6ad8a7e9e086d8b4d4f9',
+  'commit-capture': [
+    '89c1eb4d4317ef817f32e1049a512e4395f61222740b6ad8a7e9e086d8b4d4f9',
+    '8ffed6c49847f3fbb1a3b1049924f12bb72b04ee0848e3f8db92cef462a2b17f',
+  ],
   'preview-amend': '1e815df34597c7112521e30f7bf8e291bd8bcd71bd7a354208b497a0c33e363b',
-  'commit-amend': 'a2b67b6e45fc24d5cab6b6242f49689f246e6a7bf3a41691616e6904f243a072',
+  'commit-amend': [
+    'a2b67b6e45fc24d5cab6b6242f49689f246e6a7bf3a41691616e6904f243a072',
+    '6edc72d6cdf4582aad3ecabf3e0e266cd466c724d9ae0908b1d82bf45aace320',
+  ],
   'preview-undo': 'c1c38898a8d0cd292a6c1c3640051e3c777ae6844c955bd6ec8242745e34643f',
-  'commit-undo': '6e94dd87bb1c6ea4e177abc21136eafc5239c8a1cbdec6f9211f26fb88ed886e',
+  'commit-undo': [
+    '6e94dd87bb1c6ea4e177abc21136eafc5239c8a1cbdec6f9211f26fb88ed886e',
+    '38a1a439068438e9fb9075e96df8aa867db94a0e6da0deaddb12644988954273',
+  ],
   'preview-merge': '197f4cb94f16b7d0ebe5f63476b48a762c45527b85f7289b5f94041acecc94e6',
-  'commit-merge': 'c2a0e1d2afcf137a4e05ceb90bff8480b102583d88f08f6abc57d6343e0e581b',
+  'commit-merge': [
+    'c2a0e1d2afcf137a4e05ceb90bff8480b102583d88f08f6abc57d6343e0e581b',
+    'a074c414a06decd5426d2f56fe97b08cc938b2d1034c4fcd3a000a9903d0f31c',
+  ],
   'preview-delete': 'f7a52887dec860a7a8b154a4addbe890f546da21749747438609d8d9512a4733',
-  'commit-delete': '565133abfe23e5c6d8361a76cabbf4b3c2fe03b1fe2fffab3792cca0d2988e29',
+  'commit-delete': [
+    '565133abfe23e5c6d8361a76cabbf4b3c2fe03b1fe2fffab3792cca0d2988e29',
+    '7db3c37436f57fa213300e811d24d2a9a454f28728922f7ac68ab464027045d5',
+  ],
   'preview-purge': 'a9267f75fee43cea1b1ffeb520cf68399304a760e879051cce3b32fe17e09a83',
-  'commit-purge': '5583e330b33217bea5f3c64563bca8e3d4ac532e9c3e22b558ee7811dc7912b0',
+  'commit-purge': [
+    '5583e330b33217bea5f3c64563bca8e3d4ac532e9c3e22b558ee7811dc7912b0',
+    '1baf78030a2d8836da2cafba8582b24133c0ff58a5908eb10d1cfeae8641fcb9',
+  ],
   'resolveentity': 'cd8df0a5f2c211924115d327bd370617d14ee05824ff6555efba6a0f94d51f9f',
   'searchentities': '6e8ecb79c64bdf393f414b635995af00d6582df4ecf488781329961b9bbd4dab',
   'getcustomer': 'c8d364d4c81ad36d8710dd741966e2491b52380ca1fb20213e3841ca28648945',
   'listtransactions': '86303f54baafe686672c170ae5bbfd64cf673cbdf10d64b108bd9e9fe2298358',
-  'listtodos': 'b8ddf8c9a634b4bbbe139933256586c61268438c60893e3966a8c457489534e1',
+  'listtodos': [
+    'b8ddf8c9a634b4bbbe139933256586c61268438c60893e3966a8c457489534e1',
+    'd26c32fdf5b3c05267448a44b9fb75769fd07cfe6d24fef6502689d781ff0ff7',
+  ],
   'listledgers': 'aef34a3818d2cc4a46b9cdcc87cd1458cb53edd53c956450e547c2435b858529',
   'listhabits': '3cd79878d9daca55d999c1172c6057b176a7d86d9b56a738f3324ee364e03b29',
   'listprojects': 'a43b7c2a9807ccdbf1888d8da871eeea6116006b2e30ce31d25392398d5a8df3',
@@ -157,7 +178,10 @@ const LEGACY_TOOL_SKILL_SHA256 = new Map(Object.entries({
   'resolve-contacts': '2a01c34990589ffad3697b286773a11d29b32b78ecb5315efc00f69fff99f4af',
   'resolve-topics': '724c55f78383a40103d77df96502bc9f60eb2e7aeb568dee926129a3b3fe9f53',
   'search-activities': 'f5eb9d7133637b35f468090fc55e9349d85c137a64043a4cb9bc88fc2a269f38',
-  'get-activity': 'f8fe36bc53221a3b8d403220b4b42fc3ba99006a8b93e8c4723c01c884121e9d',
+  'get-activity': [
+    'f8fe36bc53221a3b8d403220b4b42fc3ba99006a8b93e8c4723c01c884121e9d',
+    '70ca681ca44e79345966a56fa19b1a8433060e89a33a591e2171856b0b26a9ce',
+  ],
   'get-operation': '0cd1583cb4e0879c602c51e61abe7526eca41ec738d5d84363ddca463f313d4a',
   'list-operations': '99675144479ca92fa13afc0ff3dc68256af00d088fdd8b24a6a39caf92c0e32b',
   'get-contact-context': '9437af272957ebf0ef85a75d0bc725fa8e1f096b813ae5db85b1a8192143af44',
@@ -183,7 +207,11 @@ const LEGACY_TOOL_SKILL_SHA256 = new Map(Object.entries({
   ],
 }))
 const LEGACY_TOOL_SKILL_HASHES = new Set([...LEGACY_TOOL_SKILL_SHA256.values()].flatMap((hashes) => Array.isArray(hashes) ? hashes : [hashes]))
-const RETIRED_TOOL_SKILLS = new Set(['habit-checkin', 'habit-deletehabit', 'habit-createhabit', 'habit-updatehabit'])
+const RETIRED_TOOL_SKILLS = new Set([
+  'habit-checkin', 'habit-deletehabit', 'habit-createhabit', 'habit-updatehabit',
+  'commit-capture', 'commit-amend', 'commit-undo', 'commit-merge', 'commit-delete', 'commit-purge',
+  'listtodos', 'get-activity',
+])
 const CANONICAL_META_SKILL = path.join(REPO_ROOT, '.agents', 'skills', SKILL_NAME, 'SKILL.md')
 /** 由 gen-skills.mjs 生成的工具文档目录（skills 的取材来源） */
 const SKILLS_SRC = path.join(REPO_ROOT, 'docs', 'skills')
@@ -219,7 +247,6 @@ const usage = () => `寻鸽工作台 · Agent 一键接入
 其它
   --dry-run                  只预览，不写任何文件
   --check                    配置写入后做连通性自检（真实 MCP 握手 + tools/list；不是只读模式）
-  --skills-only              只刷新项目技能，不读取/改动 MCP 配置或凭据
   --uninstall                移除本脚本写入的全部内容（含凭据文件与技能目录）
   -h, --help                 显示本帮助
 
@@ -684,12 +711,27 @@ const resolveTargetPath = (p) => (path.isAbsolute(p) ? p : p.startsWith('~/') ? 
 
 /* ================================ 探测 ================================ */
 
+function hasExecutableOnPath(name) {
+  const searchPath = process.env.PATH
+  if (searchPath === undefined) return false
+  const extensions = process.platform === 'win32'
+    ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+    : ['']
+  return searchPath.split(path.delimiter).some(dir => extensions.some(ext => {
+    const candidate = path.resolve(dir, name + ext)
+    try {
+      if (!statSync(candidate).isFile()) return false
+      accessSync(candidate, constants.X_OK)
+      return true
+    } catch {
+      return false
+    }
+  }))
+}
+
 function isInstalled(target) {
   const hitDir = (target.detect.dirs ?? []).some((d) => existsSync(expand(d)))
-  const hitBin = (target.detect.bins ?? []).some((b) => {
-    const r = spawnSync('command', ['-v', b], { shell: true, encoding: 'utf8' })
-    return r.status === 0 && Boolean((r.stdout ?? '').trim())
-  })
+  const hitBin = (target.detect.bins ?? []).some(hasExecutableOnPath)
   return { installed: hitDir || hitBin, hitDir, hitBin }
 }
 
@@ -718,45 +760,25 @@ ${GENERATED_META_MARKER}
 
 # 寻鸽工作台 · Agent 桥
 
-## 权威数据与连接方式
+## 连接与权限
 
-远程 MCP 请求由站点 Relay 转发到 PocketBase 服务端执行。VPS 上 PocketBase 中的个人数据是权威；客户端有界镜像是缓存，草稿是尚未提交的本机内容。标准接入是 Streamable HTTP：使用配对响应的 \`url\` 和 \`Authorization: Bearer <token>\`，不要求本机仓库、打开网页或浏览器在线。
+使用配对响应的 URL 和 \`Authorization: Bearer <token>\` 连接标准 MCP Streamable HTTP。PocketBase 是权威数据源。配对码由拥有者在「设置 → Agent 接入」生成，十分钟内可兑换一次。长期凭据存进客户端的安全凭据库。
 
-业务工具名和公共参数以当次 \`tools/list\` 为准；生成目录 \`${toolListPath}\` 是离线说明快照。当前目录/快照不授予权限，也不代表某个调用会被允许。运行期可见项受部署配置影响，每次调用还会按独立凭据能力、数据域和世代重新校验；若出现 \`FORBIDDEN\`，不要换参数规避权限。
+先刷新 \`tools/list\`。独立接入只发现当前能力和部署域允许的工具，具体参数与计划仍要通过服务端校验。仓库的 \`${toolListPath}\` 是离线工具说明。旧共享桥只用于既有兼容连接，新客户端用各自的配对凭据。
 
-## 独立授权
+## 写入、确认与重试
 
-拥有者在「设置 → Agent 接入」按客户端名称生成十分钟有效的一次性配对码，并设定该客户端的读取/写入能力。Agent 向 \`/relay/agent/pair/redeem\` 兑换后只持有自己的长期凭据；服务端只保存凭据散列，拥有者可单独撤销该客户端。长期 token 只放在 MCP 客户端的安全凭据存储中，不写聊天、日志或项目配置。
+低风险旧式写入须带稳定 \`requestId\` 和原 \`generation\`。普通中高风险工具首次调用返回预览，可由服务补齐上下文。个人命令按动作选 \`preview_*\`，发送 \`{ requestId, generation, input }\`，之后统一使用 \`commit_operation\`。
 
-清单是发现信息，不是权限判决：工具可能出现在 \`tools/list\`，但当前凭据没有对应域的读取或写入能力。只使用用户已授权的业务范围；需要更多权限时让拥有者调整该客户端授权。
+按预览返回的 \`risk\` 和 \`changes\` 说明该次操作的影响。永久清理须明确告知不可恢复。取得用户确认后，原样把 \`confirmHint.args\` 交给 \`confirm_preview\`，再以原参数携 \`confirmToken\` 提交。确认票有效五分钟，只可使用一次，并绑定原计划及客户端。
 
-## 稳定请求与重试
+结果未知时保持原客户端、参数、请求标识和世代。个人命令可凭原 \`requestId\`、\`generation\`、\`previewId\` 重试 \`commit_operation\` 核对已提交回执。持有 \`operation:read\` 时也可用 \`get_operation\`。改变意图须另定请求标识并预览。原客户端可用 \`cancel_operation\` 撤回自己的待确认预览，撤销已提交变更使用 \`preview_undo\`。
 
-低风险旧式写工具首次直写前必须提供稳定的 \`requestId\` 和当前 \`generation\`。中/高风险工具首次预览若缺少这两项，服务端可以补齐并返回实际值；个人助手 \`preview_*\` 则须按 schema 显式提供。后续确认、回执查询和重试都沿用原客户端、参数、requestId 与 generation；不要换 requestId 重录。改变意图必须用新 requestId 和新预览。不同 Agent 凭据之间不能互相重试、读取或撤回彼此的待确认操作。
+## 查询与续读
 
-## 写入与确认
+先用授权查询核实实体 ID。候选不唯一时向用户确认。\`query_tasks\` 支持直接归属、关联、优先级和状态筛选，\`status:"all"\` 覆盖各状态。活动详情用 \`get_record\` 指定 \`table:"activities"\`，笔记正文通过 \`fields:["markdown"]\` 显式读取。活动来源另需 \`source:read\`，显式传 \`includeSource:true\`。
 
-普通中/高风险工具：以最终参数调用一次，先读取预览；把预览的变更与影响转述给用户并取得明确确认；然后按预览返回的 \`confirmHint.args\` 原样调用 \`confirm_preview\`，最后用原参数和返回的 \`confirmToken\` 重试原工具。不要自己重建 hint 或修改参数。确认票据五分钟有效、只能使用一次，并绑定工具、参数、请求世代、客户端与具体计划。
-
-个人助手命令采用显式两阶段工具：\`preview_capture\`、\`preview_amend\`、\`preview_undo\`、\`preview_merge\`、\`preview_delete\`、\`preview_purge\`。先用对应 preview 工具提交 \`{ requestId, generation, input }\`，查看整组 \`changes\`、影响和风险；用户确认后，按返回的 \`confirmHint.args\` 调用 \`confirm_preview\`，再调用对应 \`commit_*\`，携带相同的 requestId/generation、预览里的 previewId 和 confirmToken。preview 会保存一条待确认操作，但不提交业务事实。参数、请求标识、generation 或客户端改变时，旧票/旧预览不能复用。
-
-\`cancel_operation\` 只可由发起该待确认操作的同一客户端凭据，携原 requestId 和 generation 撤回；拥有者网页不能代 Agent 撤回。已提交操作不能取消；如要撤销已提交变更，应预览并确认 \`undo\`。
-
-## 读取正文与历史
-
-常规列表与搜索只返回白名单投影，不把笔记正文、原始来源或全量关系自动塞进上下文。个人助手查询默认每页最多 50 条；读取 \`get_record\` 时，\`table\` 与 \`id\` 指定记录。要读笔记正文，传 \`fields: ["markdown"]\`；\`bodyLimit\` 单次最多 4000 字符。续读要带原查询返回的 \`generation\`、记录 \`revision\` 和 \`bodyOffset\`，并沿用同一记录版本。正文并不扩大可读权限。
-
-记录操作历史：用 \`get_record\` 配 \`view: "history"\`；查看关联用 \`view: "relations"\`；待确认/已提交操作回执用 \`get_operation\` 或 \`list_operations\`，需要副作用明细时使用 \`view: "effects"\`。分页读回执或历史时沿用 \`nextCursor\` 和相同筛选；数据水位变化、世代变化或客户端不匹配时按错误提示重新查询。活动原始来源须额外具备 \`source:read\` 能力并显式请求；不要将来源或其他字段越权补读。
-
-旧式列表/搜索同样有条数上限，超限会返回 \`truncated: true\`。看到截断或 \`nextCursor\` 时，结果不完整；应缩小范围或按原查询续读，不要把当前页当作全部记录。
-
-## 实体与退役能力
-
-人名、公司名、项目、待办和账本等文字线索先用相应查询或 \`resolveEntity\` 核对；候选不唯一就询问用户，不能猜 id。旧习惯数据只保留有界只读核对；习惯创建、编辑、打卡及奖杯能力已退役。删除/清理以实际预览的影响清单为准，完成后如实转述 \`sideEffects\` 或提交回执。
-
-## 旧浏览器桥兼容
-
-旧共享浏览器桥仅作为兼容路径保留，仍依赖拥有者已登录且浏览器页面在线；它不是新 Agent 的授权或数据权威路径。新接入使用后台独立配对凭据和标准 HTTP MCP，不要把共享旧 token 当成独立凭据的替代品。
+按返回的 \`nextCursor\` 与原筛选续页。正文段落复用 generation、revision 和 \`bodyOffset\`，来源复用 \`sourceOffset\`。有 \`operation:read\` 时可用 \`get_record(view:"history")\` 查修改历史，或用 \`get_operation(view:"effects")\` 查授权影响。习惯保留 \`listHabits\` 历史读取，需要已有 \`habit:read\`。
 `
 }
 
@@ -890,8 +912,8 @@ function renderPrompt({ site = 'https://<你的站点>' } = {}) {
     '脚本未识别的客户端不会被自动修改：请在该设备上安全兑换并保存 token，再按该客户端文档配置 Authorization: Bearer。',
     '确认连接后，在客户端重新加载 MCP 并调用 tools/list 检查当前工具清单。',
     '',
-    '工具清单用于发现；实际调用仍按此客户端的能力授权。清单里能看到工具不代表有权执行。',
-    '普通中/高风险写操作按返回的 confirmHint.args 原样调用 confirm_preview；个人命令走 preview_* → 用户确认 → confirm_preview → commit_*。',
+    '独立凭据的 tools/list 按本次授权与部署域列出可用工具。服务端继续核对实际入参和计划范围。',
+    '普通中高风险写操作用返回的 confirmHint.args 调用 confirm_preview。个人命令走 preview_* → 用户确认 → confirm_preview → commit_operation。',
     '低风险直写首次调用须提供稳定 requestId 与 generation；中/高风险首次预览如由服务端补齐上下文，后续必须沿用返回值。个人助手 preview_* 按 schema 显式携带请求上下文。结果未知时查原回执或按原参数重试，不换请求号重录。',
     '共享浏览器桥只是旧兼容路径；标准 HTTP MCP 不要求网页常开。',
   ].join('\n')

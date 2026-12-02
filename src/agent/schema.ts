@@ -1,4 +1,3 @@
-import { isRetiredHabitTool } from '@/commands/retiredFeatures'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import type { AiDomain } from '@/db/types'
@@ -516,7 +515,6 @@ export const TOOL_RISK: Record<string, RiskLevel> = {
   'searchEntities': 'low',
   'getCustomer': 'low',
   'listTransactions': 'low',
-  'listTodos': 'low',
   'listLedgers': 'low',
   'listHabits': 'low',
   'listProjects': 'low',
@@ -535,9 +533,7 @@ export const TOOL_RISK: Record<string, RiskLevel> = {
  * 两张表现在都是 EVENT_DECLARATIONS（tool 绑定 + sunk 标记）的投影——加事件的唯一动作
  * 是在 eventContract 里加一条 domainEvent(…, tool)，这里自动出现；退役工具不再对外声明事件。
  */
-export const TOOL_EVENTS: Record<string, AgentEventDeclaration['event'][]> = Object.fromEntries(
-  Object.entries(toolEventsMap()).filter(([name]) => !isRetiredHabitTool(name)),
-)
+export const TOOL_EVENTS: Record<string, AgentEventDeclaration['event'][]> = toolEventsMap()
 
 /** 已下沉 repositories 层 emit 的事件（agentOps 不得重复发；见 TOOL_EVENTS 注释与 §2.1 边界） */
 export const SUNK_EVENTS: ReadonlySet<AgentEventDeclaration['event']> = new Set(
@@ -589,7 +585,6 @@ export const TOOL_DOMAIN: Record<string, AiDomain> = {
   searchEntities: 'read',
   getCustomer: 'read',
   listTransactions: 'read',
-  listTodos: 'read',
   listLedgers: 'read',
   listHabits: 'read',
   listProjects: 'read',

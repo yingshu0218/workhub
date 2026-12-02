@@ -62,9 +62,14 @@ npm run agent:setup -- --url wss://<站点>/relay --credential-id <credentialId>
 
 ### 工具发现与执行权限
 
-`tools/list` 和随仓库生成的 `docs/skills/` 是工具目录，不是授权结果。服务端每次请求仍按该 Agent 的独立能力、部署白名单、数据世代和客户端身份检查；看到某个工具不代表它可以执行。遇到 `FORBIDDEN` 时请让拥有者在「设置 → Agent 接入」调整该客户端的能力，不要用其它参数或工具绕过。
+独立接入每次刷新 `tools/list` 都会核验本次凭据，并按能力和部署域筛选。只有 `todo:read` 时可见 `query_tasks`、`search_activities`、`get_record`、`query_graph`、`resolveEntity`，调用时仍须使用该凭据获准的记录类型和范围。有可确认写入时清单才包含 `confirm_preview`。`docs/skills/` 提供完整离线目录。遇到 `FORBIDDEN` 时由拥有者在「设置 → Agent 接入」核对授权。
 
+旧提交名 `commit_capture`、`commit_amend`、`commit_undo`、`commit_merge`、`commit_delete`、`commit_purge` 均迁移到 `commit_operation`。升级前的待确认计划可以原参数和请求上下文重取同一预览，获取新的提交提示。按 `preview_*` 返回的实际风险说明影响，取得用户确认后，原样转交 `confirmHint.args` 取票。提交结果未知时，沿用原客户端、`requestId`、`generation` 和 `previewId` 重试 `commit_operation`，只核对已提交回执。
+
+旧 `listTodos` 迁移到 `query_tasks`。原调用省略 `status` 时，可传 `status:"all"` 覆盖各状态，并用 `limit:50` 沿用原页长。原 `priority`、`customerId`、`projectId` 仍可使用。可传 `undatedLast:true` 将无截止日期的待办排在最后。旧 `get_activity` 迁移到 `get_record`，加 `table:"activities"` 后保留原活动 ID、字段与来源读法。升级后刷新清单，活动关联和历史从返回的查询指引继续。
 独立 Agent 当前不能执行兼容工具 `searchEntities`（即使参数带 `types` 也会拒绝）。按数据域改用 `resolve_contacts`、`resolve_topics`、`query_tasks`、`search_activities`、`query_finance` 或 `listNotes` 等具名查询。习惯工具只读历史数据；读取 `listHabits` 需要已有 `habit:read`，当前配对界面不再提供该能力，习惯写入/打卡已退役。
+
+服务端目录和生成快照用 `annotations.readOnlyHint` 标记只读工具。预览会保存待确认计划，确认会签票，因此这两类工具的标注为 `false`。
 
 ## 常用命令
 
@@ -80,7 +85,7 @@ npm run agent:setup -- --help
 
 `--skills-only` 只刷新项目里的技能说明，不读取或修改 MCP 配置、凭据；Codex 与 Hermes 共用 `.agents/skills`。脚本只更新带本项目署名或匹配已核验旧模板的技能，用户自定义文件会保留。单目标卸载也不会删除另一目标共用的技能目录。
 
-若之前启用过逐工具技能，使用 `--skills-only --skills full --only codex,hermes` 可刷新这两类客户端的完整工具页；已核验属于本项目的四个退役习惯写页会在技能刷新时清理。
+若之前启用过逐工具技能，使用 `--skills-only --skills full --only codex,hermes` 可刷新这两类客户端的完整工具页；技能刷新会清理匹配旧模板摘要的退役工具页，包括四个习惯写页、六个提交页和两个重复读取页。
 
 `--check` **不是只读检查**：命令会先写入/更新所选凭据与 MCP 客户端配置，再通过本机 stdio shim 做握手和 `tools/list`。只想核验现有连接时，在已经配置的 MCP 客户端里刷新连接并调用 `tools/list`；这不会重写本机配置。不要将 bearer token 放入命令行。
 

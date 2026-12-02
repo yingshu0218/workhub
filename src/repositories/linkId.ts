@@ -42,7 +42,7 @@ function discriminator(kind: LinkKind, meta?: LinkMeta): string {
 /**
  * 确定性 link id：`lk-` + sha256ToBase36_15(seed)。
  * 同输入恒同 id → 重复建联幂等；双端离线各建同一关联时 LWW 直接合流、不产生重复
- * （先例：habitLogId 确定性打卡 id、同步层 localId→pbId 映射，hash 助手同一份）。
+ * （先例：同步层确定性的 localId→pbId 映射，hash 助手同一份）。
  * seed 用 `|` 分隔：端点 id 本身可含 `:`（newId 产物），hash 输入不解析、无歧义。
  */
 export function buildLinkId(

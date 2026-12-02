@@ -45,7 +45,7 @@ input.changes 每项包含 table、id、expectedRev、patch；引用关系变化
 }
 ```
 
-仅预览修改。只有用户查看并确认完整 changes 后，才进入 confirm_preview → commit_amend。
+仅预览修改。只有用户查看并确认完整 changes 后，才进入 confirm_preview → commit_operation。
 
 
 ## 副作用
@@ -70,7 +70,7 @@ targets 的 id 与 expectedRev 必须来自当前凭据获授权的查询；只�
 
 ## 确认流程
 
-预览工具本身不提交业务事实，但会保存待确认计划。先检查完整 changes/影响，并按返回的 `confirmHint.args` 请求用户确认、取票和调用对应 `commit_*`。
+预览保存待确认计划。按返回的 risk 和 changes 向用户说明影响并取得确认，再原样用 `confirmHint.args` 调用 `confirm_preview` 取票，携票提交 `commit_operation`。
 
 ---
 _本文件由 `scripts/gen-skills.mjs` 从 `src/agent/skillSource.ts`（agentOps zod schema）自动生成，请勿手改。_

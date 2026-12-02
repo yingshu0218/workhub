@@ -15,7 +15,7 @@ import { isTodoOpen } from './domain'
  * ⚠️ 写入口纪律（2026-10-21 审计 P1 收口）：本文件**禁止** `db.transaction` 直写。
  * 读走 `db.*`（订阅/查询），**写一律经 `storage.transaction`（StorageAdapter 原语）**
  * —— 这样换存储（Tauri SQLite）时写入路径随之迁移，而 Dexie 直写会留下不迁移的死角。
- * 判据与样板见 `repositories/index.ts#deleteHabitCascade` 与 `modules/todo/cascade.ts`。
+ * 判据与样板见 `repositories/index.ts#deleteCustomerCascade` 与 `modules/todo/cascade.ts`。
  */
 
 /** 订阅自定义清单（按 sortOrder 排序，过滤软删） */

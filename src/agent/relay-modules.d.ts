@@ -43,17 +43,19 @@ declare module '@relay/mcp-relay.mjs' {
     description?: string
     risk?: string
     domain?: string
+    readOnlyHint?: boolean
     inputSchema?: Record<string, unknown>
   }
   export interface McpRouterHandle {
     handle(msg: unknown, ctx?: Record<string, unknown>): Promise<Record<string, unknown> | null>
+    handleVerifiedHttp(msg: unknown, principal?: Record<string, unknown>): Promise<Record<string, unknown> | null>
     issueConfirm(meta: Record<string, unknown>): { confirmToken: string; expiresAt: number }
     confirmStore: ConfirmTokenStore
     token: string
   }
   export function createMcpRouter(opts: {
     token: string
-    listTools: () => Promise<McpTool[]>
+    listTools: (principal?: Record<string, unknown>) => Promise<McpTool[]>
     callTool: (name: string, args: Record<string, unknown>, meta: Record<string, unknown>) => Promise<{ ok: boolean; data?: unknown; error?: string }>
     confirmStore?: ConfirmTokenStore
     log?: (msg: string) => void
@@ -104,8 +106,8 @@ declare module '@relay/server.mjs' {
     /** Redeem a PB-backed one-time pairing code; the handler must not fall back to the shared relay token. */
     redeemAgentCredential?: (req: import('node:http').IncomingMessage, details: {code:string}) => Promise<{token:string;credentialId:string;name?:string;pairedAt?:number}>
     serverExecutor?: {
-      listTools: () => Array<{ name: string; description?: string; inputSchema?: unknown }>
-      callTool: (name: string, args: unknown, meta?: unknown) => Promise<{ ok: boolean; data?: unknown; error?: string }>
+      listTools: (principal?: import('./discovery').AgentToolPrincipal) => Array<{ name: string; description?: string; risk?: string; domain?: string; inputSchema?: unknown; readOnlyHint?: boolean }>
+      callTool: (name: string, args: unknown, meta?: import('./serverReads').ServerToolCallMeta) => Promise<{ ok: boolean; data?: unknown; error?: string }>
       handles: (name: string) => boolean
       authenticate?: (credential:{kind:'agent';token:string}|{kind:'shared-transition'})=>Promise<Record<string,unknown>>
     } | null

@@ -23,6 +23,15 @@ export interface Command {
 export const BUSINESS_TABLES = ['workspaces', 'customers', 'interactions', 'ledgers', 'transactions',
   'todos', 'todoLists', 'notes', 'noteFolders', 'quickNotes', 'projects', 'projectMilestones',
   'habits', 'habitLogs', 'trophies', 'attachments', 'moduleConfigs', 'customerGroups', 'links', 'activities']
+export const TABLE_DOMAIN: Readonly<Record<string, string>> = {
+  activities: 'activity', interactions: 'activity', customers: 'crm', projects: 'project', projectMilestones: 'project',
+  todos: 'todo', todoLists: 'todo', transactions: 'fin', ledgers: 'fin', notes: 'note', noteFolders: 'note',
+  attachments: 'attachment', links: 'link', habits: 'habit', habitLogs: 'habit', operations: 'operation', operation_effects: 'operation',
+}
+// 既有部署把活动及操作写入归在 read 开关，凭据自身仍需对应业务能力。
+export function writePolicyDomain(domain: string): string {
+  return domain === 'activity' || domain === 'operation' ? 'read' : domain
+}
 export function stable(value: unknown): string {
   if (value === undefined || value === null) return 'null'
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']'

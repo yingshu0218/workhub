@@ -205,7 +205,7 @@ async function commitPersonalActivity(credential, title, prefix) {
   assert.equal(preview.preview, true)
   assert.ok(preview.changes.some((change) => change.table === 'activities' && change.after?.title === title))
   const ticket = await goodTool(credential, 'confirm_preview', preview.confirmHint.args)
-  const committed = await goodTool(credential, 'commit_capture', {
+  const committed = await goodTool(credential, 'commit_operation', {
     ...preview.confirmHint.args.args,
     confirmToken: ticket.confirmToken,
   })

@@ -13,7 +13,8 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
 import { eventBus } from '@/shared/eventBus'
-import { AGENT_TOOLS, dispatchAgentTool, listVisibleTools } from '../executor'
+import { AGENT_TOOLS, dispatchAgentTool } from '../executor'
+import { buildToolsList } from '../bridge'
 import { TOOL_RISK, TOOL_DOMAIN, TOOL_EVENTS } from '../schema'
 import { listNotes, READ_LIMITS } from '../reads'
 
@@ -53,11 +54,11 @@ describe('P2 动作扩面：注册与声明完整', () => {
   })
 
   it('project / note 域独立进白名单：关掉 project 域不影响 note 域工具', () => {
-    const noProject = listVisibleTools({ project: false }).map((t) => t.name)
+    const noProject = buildToolsList({ project: false }).map((t) => t.name)
     expect(noProject).not.toContain('project_createProject')
     expect(noProject).toContain('note_createNote')
 
-    const noNote = listVisibleTools({ note: false }).map((t) => t.name)
+    const noNote = buildToolsList({ note: false }).map((t) => t.name)
     expect(noNote).not.toContain('note_createNote')
     expect(noNote).toContain('project_createProject')
   })
@@ -206,7 +207,7 @@ describe('删除类：软删 + 副作用清单 + 幂等', () => {
     await db.habits.put({
       id: hid,
       name: '早起',
-      icon: 'directions_run',
+      icon: 'work',
       color: '#000',
       category: '健康',
       schedule: '每日',
@@ -392,7 +393,7 @@ describe('新动作不产生领域事件（与 UI 同入口口径一致）', () 
   it('todo_updateTodo / project_createProject / note_createNote 均不发事件', async () => {
     const seen: string[] = []
     const offs = (
-      ['transaction:created', 'customer:contacted', 'habit:checked'] as const
+      ['transaction:created', 'customer:contacted'] as const
     ).map((e) => eventBus.on(e, () => seen.push(e)))
 
     const pr = await dispatchAgentTool('project_createProject', { name: 'P' })

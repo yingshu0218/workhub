@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
-import { deleteCustomerCascade, deleteHabitCascade } from '@/repositories'
+import { deleteCustomerCascade } from '@/repositories'
 import { deleteTodoCascade } from '@/modules/todo/cascade'
 import { restoreTrashRecord, listTrash } from '@/repositories/trash'
 
@@ -169,13 +169,15 @@ describe('回收站：习惯/待办快照', () => {
         crossModuleSync: false,
         createdAt: 1,
         ...meta(),
+        deleted: 1,
+        deletedAt: 2,
+        trashSnapshot: { children: [{ table: 'habitLogs', id: 'hl1' }], links: [] },
       } as never,
     )
     await db.habitLogs.put(
-      { id: 'hl1', habitId: 'h1', date: '2026-10-23', completedAt: 1, ...meta() } as never,
+      { id: 'hl1', habitId: 'h1', date: '2026-10-23', completedAt: 1, ...meta(), deleted: 1, deletedAt: 2 } as never,
     )
 
-    await deleteHabitCascade('h1')
     const result = await restoreTrashRecord('habits', 'h1')
 
     expect(result.restored).toBe(2)

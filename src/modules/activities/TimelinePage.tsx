@@ -21,7 +21,7 @@ export default function TimelinePage() {
   if (id) input.contactId = id
   const query = usePersonalQuery('search_activities', input)
   const focus = params.get('focus') || '',
-    focused = usePersonalQuery('get_activity', { id: focus }, !!focus)
+    focused = usePersonalQuery('get_record', { table: 'activities', id: focus }, !!focus)
   function filter(key: string, value: string) {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
@@ -97,24 +97,26 @@ export default function TimelinePage() {
             ))}
           </ul>
           {focus ? (
-            <Card className="border-primary p-4" aria-label="定位的事件">
-              <h2 className="mb-3 font-semibold">定位的事件 · 独立于下方筛选范围</h2>
-              {focused.error ? <p role="alert">{focused.error}</p> : null}
-              {focused.loading ? <p>正在定位…</p> : null}
-              {focused.data?.items[0] ? (
-                <FeedList
-                  items={[
-                    {
-                      key: 'focus:' + focus,
-                      sourceType: 'activity',
-                      sourceId: focus,
-                      record: focused.data.items[0],
-                      at: focused.data.items[0].occurredAt,
-                    },
-                  ]}
-                />
-              ) : null}
-            </Card>
+            <section aria-label="定位的事件">
+              <Card className="border-primary p-4">
+                <h2 className="mb-3 font-semibold">定位的事件 · 独立于下方筛选范围</h2>
+                {focused.error ? <p role="alert">{focused.error}</p> : null}
+                {focused.loading ? <p>正在定位…</p> : null}
+                {focused.data?.items[0] ? (
+                  <FeedList
+                    items={[
+                      {
+                        key: 'focus:' + focus,
+                        sourceType: 'activity',
+                        sourceId: focus,
+                        record: focused.data.items[0],
+                        at: focused.data.items[0].occurredAt,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </Card>
+            </section>
           ) : null}
           {query.error ? <p role="alert">{query.error}</p> : null}
           {query.loading && !query.data ? <p role="status">正在读取…</p> : null}

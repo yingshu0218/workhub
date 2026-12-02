@@ -73,7 +73,7 @@ export function useAttachmentCount(refId: string | undefined): number {
  * 交易级联删除（保存凭证时同事务清附件存根）。
  *
  * ⚠️ **实现已下沉到 `@/repositories`（2026-10-21）**：级联语义属落库口径，与
- * `deleteCustomerCascade` / `deleteHabitCascade` 同处才谈得上「单一事实源」；
+ * `deleteCustomerCascade` / `deleteNoteCascade` 同处才谈得上「单一事实源」；
  * 本文件带 React 查询钩子，agentOps 引用它会被绑到 UI 层。这里只做 re-export，
  * UI / 测试的导入路径保持不变，UI 与 AI 走同一条落库路径。
  */

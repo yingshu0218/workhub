@@ -5,7 +5,8 @@
  */
 import { describe, it, expect } from 'vitest'
 import 'fake-indexeddb/auto'
-import { visibleToolNames, listVisibleTools, isToolAllowed, dispatchAgentTool } from '../executor'
+import { AGENT_TOOLS, visibleToolNames, isToolAllowed, dispatchAgentTool } from '../executor'
+import { buildToolsList } from '../bridge'
 import { TOOL_DOMAIN, DEFAULT_AI_DOMAINS } from '../schema'
 import { db } from '@/db/db'
 
@@ -16,7 +17,11 @@ describe('能力白名单', () => {
     expect(names).toContain('crm_createCustomer')
     expect(names).toContain('resolveEntity')
     // 注册表每个工具都必须有域归属（否则白名单会静默漏筛）
-    for (const n of Object.keys(TOOL_DOMAIN)) expect(names).toContain(n)
+    for (const n of Object.keys(AGENT_TOOLS)) {
+      expect(TOOL_DOMAIN[n]).toBeDefined()
+      expect(names).toContain(n)
+    }
+    expect(names).not.toContain('commit_operation')
   })
 
   it('关闭 fin 域后 fin_* 工具不出现在 tools 清单', () => {
@@ -36,8 +41,8 @@ describe('能力白名单', () => {
     expect(await db.transactions.count()).toBe(0)
   })
 
-  it('listVisibleTools 附带风险级与域，供 skill/MCP schema 同源生成', () => {
-    const tools = listVisibleTools({ crm: false })
+  it('buildToolsList 附带风险级与域，供 skill/MCP schema 同源生成', () => {
+    const tools = buildToolsList({ crm: false })
     expect(tools.every((t) => t.domain !== 'crm')).toBe(true)
     expect(tools.find((t) => t.name === 'resolveEntity')?.risk).toBe('low')
     expect(tools.find((t) => t.name === 'todo_createTodo')?.risk).toBe('low')

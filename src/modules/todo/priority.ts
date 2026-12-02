@@ -95,8 +95,7 @@ const UNKNOWN_PRIORITY_FALLBACK: TodoPriority = 'mid'
 export function normalizeTodoPriority(raw: unknown): TodoPriority {
   if (typeof raw === 'string') {
     if ((TODO_PRIORITY_LEVELS as readonly string[]).includes(raw)) return raw as TodoPriority
-    const alias = LEGACY_PRIORITY_ALIAS[raw]
-    if (alias) return alias
+    if (Object.prototype.hasOwnProperty.call(LEGACY_PRIORITY_ALIAS, raw)) return LEGACY_PRIORITY_ALIAS[raw]
   }
   return UNKNOWN_PRIORITY_FALLBACK
 }

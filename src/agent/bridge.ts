@@ -1,6 +1,7 @@
 import { settingsRepo } from '@/repositories/localAdmin'
-import { visibleToolNames, listVisibleTools, dispatchAgentTool } from './executor'
+import { visibleToolNames, dispatchAgentTool } from './executor'
 import { AGENT_TOOLS, type AgentOpResult } from './executor'
+import { TOOL_DOMAIN } from './schema'
 import { needsPreview, previewEnvelope } from './confirmFlow'
 import { z } from 'zod'
 import { toolJsonSchema } from './jsonSchema'
@@ -175,6 +176,10 @@ export class AgentBridge {
 }
 
 /** 工具描述（首版由域前缀 + 风险级生成；skill 文档提供完整语义，§五） */
+let bridgeToolDefinitions: Map<string, {
+  name: string; description: string; risk: string; domain: string; inputSchema: ReturnType<typeof toolJsonSchema>
+}> | undefined
+
 function describeTool(name: string, risk: string): string {
   if (name === 'listHabits') return '读取有界历史习惯记录；习惯打卡与成就奖杯功能已下线，只供历史核对。'
   return `${name}（域：${name.split('_')[0]}，风险：${risk}）—— 参数见 inputSchema；实体引用须先 resolveEntity，候选不唯一必须反问用户。`
@@ -189,16 +194,15 @@ function describeTool(name: string, risk: string): string {
  * 让测试与运行期走**同一个函数**，漂移才无处可藏。
  */
 export function buildToolsList(domains?: Partial<Record<string, boolean>>) {
-  return listVisibleTools(domains).map((t) => {
-    const entry = AGENT_TOOLS[t.name as keyof typeof AGENT_TOOLS]
-    return {
-      name: t.name,
-      description: describeTool(t.name, t.risk),
-      risk: t.risk,
-      domain: t.domain,
-      inputSchema: toolJsonSchema(t.name, entry.schema),
-    }
-  })
+  bridgeToolDefinitions ??= new Map(Object.entries(AGENT_TOOLS).map(([name, entry]) => [name, {
+    name,
+    description: describeTool(name, entry.risk),
+    risk: entry.risk,
+    domain: TOOL_DOMAIN[name],
+    inputSchema: toolJsonSchema(name, entry.schema),
+  }]))
+  const definitions = bridgeToolDefinitions
+  return visibleToolNames(domains).map(name => definitions.get(name)!)
 }
 
 /** 全局单例（App 启动时按 settings.ai.bridgeEnabled 决定是否 connect） */

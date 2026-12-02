@@ -39,16 +39,6 @@ async function loadSkillSource() {
   return mod
 }
 
-/**
- * 复用**运行期同一份**实现（`src/agent/jsonSchema.ts`），在 loadSkillSource() 后注入。
- *
- * 这里曾经是一份内联的简化拷贝，注释写着「与 src/agent/jsonSchema.ts 同口径」，
- * 但运行期修好 union 分支后它没跟 —— 直接后果是 `fin_recordTransaction` 的 6 个关联字段
- * 被生成成 `{type:'number',enum:[null,null]}`（运行期真相是 `anyOf: [string, array]`），
- * skill 文档与 mcp-tools.json 双双失真。故改为共用同一个函数，不再维护第二份。
- */
-let zodToJsonSchema = null
-
 /** 把 JSON Schema 渲染成 markdown 参数表 */
 function paramsTable(schema) {
   const props = schema.properties ?? {}
@@ -62,40 +52,36 @@ function paramsTable(schema) {
   return ['| 参数 | 类型 | 必填 | 默认 | 说明 |', '|---|---|---|---|---|', ...rows].join('\n')
 }
 
-function renderToolDoc(t, meta) {
-  const inputSchema = zodToJsonSchema(t.name, t.schema)
-  const risk = meta.TOOL_RISK[t.name] ?? 'low'
-  const domain = meta.TOOL_DOMAIN[t.name] ?? 'unknown'
+function renderToolDoc(t, definition, meta) {
+  const { inputSchema, risk, domain } = definition
   const events = (meta.TOOL_EVENTS ?? {})[t.name] ?? []
-  const personalPrefix = /^(cancel_operation|resolve_contacts|resolve_topics|search_activities|get_activity|get_operation|list_operations|get_contact_context|query_tasks|query_finance|get_record|query_graph|preview_|commit_)/.test(t.name)
-  const isPreviewCommand = t.name.startsWith('preview_')
-  const isCommitCommand = t.name.startsWith('commit_')
-  const isCancelCommand = t.name === 'cancel_operation'
-  const isLegacyWrite = !personalPrefix && /^(fin|crm|todo|project|note|link)_/.test(t.name) && !t.readOnly
+  const isPreviewCommand = t.personalKind === 'preview'
+  const isCommitCommand = t.personalKind === 'commit'
+  const isCancelCommand = t.personalKind === 'cancel'
+  const isLegacyWrite = !t.personalKind && !t.readOnly
   const requestGuide = isPreviewCommand
     ? '必填顶层字段 requestId 与 generation；requestId 在本客户端和当前世代内固定绑定完整输入。结果未知先按原 requestId 查回执，不要换号重录。'
     : isCommitCommand
-      ? '必填顶层字段 requestId、generation、previewId；confirmToken 由 relay 的 confirm_preview 签发并在 MCP 入参中随 commit 提交。四项都必须来自同一客户端、同一原预览。'
+      ? '使用原 requestId、generation 和 previewId。新提交携 confirm_preview 签发的 confirmToken；无有效票据时只核对原预览的有界提交回执。'
       : isCancelCommand
         ? '用原待确认操作的 requestId 与 generation；仅该预览发起客户端可撤回，不能撤回已提交操作。'
         : isLegacyWrite
           ? '低风险直接写入在首次调用前必须提供稳定 requestId 与当前 generation。中/高风险首次预览若缺少这两项，服务端可补齐并返回实际值；之后的取票、查询回执与重试必须沿用原参数及返回的 requestId/generation。改变意图使用新 requestId 并重新预览。'
-          : personalPrefix && t.readOnly
+          : t.personalKind === 'query'
             ? '只读请求按当前凭据的授权范围执行。分页或分段续读沿用响应给出的 generation、revision、watermark、nextCursor 等原上下文；上下文失效时重新查询。'
             : ''
   const argumentExamples = (t.inputExamples ?? []).map((example) =>
     `### ${example.label}\n\n\`\`\`json\n${JSON.stringify(example.args, null, 2)}\n\`\`\`${example.note ? `\n\n${example.note}` : ''}`,
   )
-  const commitPreviewTool = t.name.replace(/^commit_/, 'preview_')
   const confirmGuide = isPreviewCommand
-    ? '预览工具本身不提交业务事实，但会保存待确认计划。先检查完整 changes/影响，并按返回的 `confirmHint.args` 请求用户确认、取票和调用对应 `commit_*`。'
+    ? '预览保存待确认计划。按返回的 risk 和 changes 向用户说明影响并取得确认，再原样用 `confirmHint.args` 调用 `confirm_preview` 取票，携票提交 `' + meta.COMMIT_OPERATION + '`。'
     : isCommitCommand
-      ? `提交工具的执行权限为 ${risk}。先调用对应的 \`${commitPreviewTool}\`，向用户转述具体计划并取得确认，再按预览返回的 \`confirmHint.args\` 调用 \`confirm_preview\`，最后带原 requestId/generation/previewId 和一次性 confirmToken 重试本工具。`
+      ? '工具风险按最高级标注。本次确认以对应 `preview_*` 返回的 risk 为准。用户确认具体计划后，按 `confirmHint.args` 调用 `confirm_preview`，携原 requestId、generation、previewId 和一次性 confirmToken 提交。'
       : isCancelCommand
         ? '撤回只作用于本客户端自己的待确认操作，不需要确认票；执行前核对原 requestId 与 generation。'
         : risk === 'medium' || risk === 'high'
           ? `${risk === 'high' ? '高' : '中'}风险：首次调用只返回预览。向用户转述该次预览中的参数与实际影响并取得确认；随后按返回的 \`confirmHint.args\` 调用 \`confirm_preview\`，再用同一业务参数和 relay 返回的一次性 \`confirmToken\` 重试。不要自行重建 hint。`
-          : '低风险：可直接调用。远程写操作仍须使用稳定 requestId/generation；结果未知先查询原回执再决定是否重试。'
+          : t.readOnly ? '只读查询可直接调用。' : '低风险写入使用稳定 requestId 与 generation。结果未知时先核对原回执。'
   return `# \`${t.name}\`
 
 > 域：\`${domain}\` · 风险级：**${risk}** · ${t.readOnly ? '读工具（只读，不产事件）' : '写工具'}
@@ -155,8 +141,8 @@ function renderReadme(meta) {
 ## 怎么用
 
 - 本目录写给**外部 Agent 的推理上下文**：工具 schema、作用、副作用、重试和参数示例；
-- 机器校验用 \`mcp-tools.json\`（只含业务工具的生成快照）；
-- Relay 在运行期另加入 \`confirm_preview\`。MCP 清单受部署策略影响，当前测试站已核对为 57 个业务工具 + \`confirm_preview\`；实际每次调用仍由服务端逐请求检查客户端凭据与能力。目录可见或清单中出现都不代表已获执行权限。
+- \`mcp-tools.json\` 供机器校验，业务工具只读标注使用 MCP 的 \`annotations.readOnlyHint\`；
+- 静态目录包含 ${all.length} 个业务工具。独立接入的 \`tools/list\` 按本次凭据能力和部署域列出可用工具，有可确认写入时才附 \`confirm_preview\`。服务端继续核对具体入参和计划范围。
 
 ## 协议与安全边界
 
@@ -177,7 +163,7 @@ ${rows}
 1. **实体引用先消解**：人名/公司名/账本名等一律先调 \`resolveEntity\`；候选不唯一必须**反问用户**，禁止猜 id；
 2. **权限先于可见性**：工具目录和 \`tools/list\` 不是授权；服务端每次检查独立凭据的域能力和部署白名单；
 3. **写入复用稳定上下文**：相同意图重试复用原 \`requestId\` 与 \`generation\`；改变意图必须用新请求和新预览；
-4. **按实际预览确认**：普通中/高风险操作使用返回的 \`confirmHint.args\`；个人命令用 \`preview_* → 用户确认 → confirm_preview → commit_*\`；票据 5 分钟、一次性且绑定具体计划；
+4. **按实际预览确认**：普通中/高风险操作使用返回的 \`confirmHint.args\`；个人命令用 \`preview_* → 用户确认 → confirm_preview → ${meta.COMMIT_OPERATION}\`。票据五分钟内一次有效，绑定原客户端与具体计划；
 5. **分域读取正文/历史**：笔记正文用 \`get_record(fields:["markdown"])\`，历史用 \`view:"history"\`，续读复用 generation/revision/cursor；超限结果不能视为完整；
 6. **兼容搜索受限**：独立 Agent 当前不能调用 \`searchEntities\`，请用 \`resolve_contacts\`、\`resolve_topics\`、\`query_tasks\`、\`search_activities\` 与 \`listNotes\` 等定域工具；\`listHabits\` 只读历史，且需要已有 \`habit:read\`（后台当前不签发）。
 `
@@ -185,8 +171,6 @@ ${rows}
 
 async function main() {
   const meta = await loadSkillSource()
-  // 注入运行期同一份实现（src/agent/jsonSchema.ts，随 skillSource 一起被 esbuild 打包）
-  zodToJsonSchema = meta.toolJsonSchema
   await mkdir(outDir, { recursive: true })
   // 退役工具不能继续留在自动生成目录里误导离线 Agent；只清理由本脚本署名的旧产物。
   const expected = new Set(meta.ALL_TOOL_SKILLS.map(t => `${t.name}.md`))
@@ -196,16 +180,16 @@ async function main() {
     if ((await readFile(file, 'utf8')).includes('_本文件由 `scripts/gen-skills.mjs`')) await rm(file)
   }
   const tools = []
+  const definitions = new Map(meta.toolCatalog().map(tool => [tool.name, tool]))
   for (const t of meta.ALL_TOOL_SKILLS) {
-    const inputSchema = zodToJsonSchema(t.name, t.schema)
-    const risk = meta.TOOL_RISK[t.name] ?? 'low'
-    const domain = meta.TOOL_DOMAIN[t.name] ?? 'unknown'
-    await writeFile(path.join(outDir, `${t.name}.md`), renderToolDoc(t, meta), 'utf8')
+    const definition = definitions.get(t.name)
+    const { inputSchema, risk, domain, description, readOnlyHint } = definition
+    await writeFile(path.join(outDir, `${t.name}.md`), renderToolDoc(t, definition, meta), 'utf8')
     tools.push({
       name: t.name,
-      description: t.summary,
+      description,
       inputSchema,
-      annotations: { risk, domain, readOnly: Boolean(t.readOnly) },
+      annotations: { risk, domain, readOnlyHint },
       events: (meta.TOOL_EVENTS ?? {})[t.name] ?? [],
     })
   }

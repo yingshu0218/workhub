@@ -22,6 +22,7 @@ var core_exports = {};
 __export(core_exports, {
   BUSINESS_TABLES: () => BUSINESS_TABLES,
   JSON_FIELDS_BY_TABLE: () => JSON_FIELDS_BY_TABLE,
+  TABLE_DOMAIN: () => TABLE_DOMAIN,
   activityDeletionIdentities: () => activityDeletionIdentities,
   checkCommand: () => checkCommand,
   decodePbJson: () => decodePbJson,
@@ -32,7 +33,8 @@ __export(core_exports, {
   scopeFilter: () => scopeFilter,
   stable: () => stable,
   validateRecord: () => validateRecord,
-  validateRetiredFeatureWrite: () => validateRetiredFeatureWrite
+  validateRetiredFeatureWrite: () => validateRetiredFeatureWrite,
+  writePolicyDomain: () => writePolicyDomain
 });
 module.exports = __toCommonJS(core_exports);
 
@@ -57,6 +59,7 @@ var SCOPE_FIELDS = {
   todoLists: ["localId", "name", "deleted"],
   noteFolders: ["localId", "name", "deleted"],
   attachments: ["localId", "name", "mime", "deleted"],
+  habits: ["localId", "deleted"],
   operation_effects: ["operationId", "tableName", "recordId", "action"],
   operations: ["owner", "clientId", "requestId", "status", "kind"]
 };
@@ -166,6 +169,28 @@ var BUSINESS_TABLES = [
   "links",
   "activities"
 ];
+var TABLE_DOMAIN = {
+  activities: "activity",
+  interactions: "activity",
+  customers: "crm",
+  projects: "project",
+  projectMilestones: "project",
+  todos: "todo",
+  todoLists: "todo",
+  transactions: "fin",
+  ledgers: "fin",
+  notes: "note",
+  noteFolders: "note",
+  attachments: "attachment",
+  links: "link",
+  habits: "habit",
+  habitLogs: "habit",
+  operations: "operation",
+  operation_effects: "operation"
+};
+function writePolicyDomain(domain) {
+  return domain === "activity" || domain === "operation" ? "read" : domain;
+}
 function stable(value) {
   if (value === void 0 || value === null) return "null";
   if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
