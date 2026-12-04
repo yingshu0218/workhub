@@ -26,8 +26,8 @@ import type { Command } from '@/commands/core'
 import { clientSession } from '@/storage/clientSession'
 import { useBacklinks, useNoteRecord } from './hooks'
 import { useNoteMentions, mentionViewOf } from './mentionLinks'
-import { filterBlacklisted, useIntimacyConfig } from '@/modules/crm/intimacy'
-import { useCustomerScoreRows } from '@/modules/crm/hooks'
+import { filterBlacklisted } from '@/modules/crm/blacklist'
+import { useContactBlacklistSettings } from '@/modules/crm/blacklistHooks'
 import { useProjects, moveNoteToProject } from '@/modules/projects/hooks'
 import { staggerStyle } from '@/shared/stagger'
 import {
@@ -35,8 +35,8 @@ import {
   renderMarkdown,
   safeMentionLabel,
   tagStyle,
-  wordCount,
 } from './shared'
+import { wordCount } from './metadata'
 // 展示层零件与共用类型（审计 C-7）：已拆到 ./NoteEditorPieces，类型以其为单一事实源
 import {
   PreviewSwitch,
@@ -400,7 +400,10 @@ function NoteEditor({ note, initialEditing }: { note: Note; initialEditing: bool
     )
   }
 
-  function exitEdit() {
+  async function exitEdit() {
+    // “完成”确认的是已保存的内容，不能让紧接着刷新丢下尚未提交的编辑。
+    const autosave = autosaveRef.current
+    if (autosave && (!(await autosave.flush()) || autosaveRef.current !== autosave)) return
     setEditing(false)
     setSearchParams(
       (prev) => {
@@ -412,19 +415,15 @@ function NoteEditor({ note, initialEditing }: { note: Note; initialEditing: bool
     )
   }
   const customers = useCollection<Customer>('customers')
-  // 健康分算法兜底入参（Issue #108）：只算未手动设置档位的客户，悬停摘要与详情/列表口径一致
-  const intimacyCfg = useIntimacyConfig()
-  const scoreRows = useCustomerScoreRows(
-    customers.filter((c) => !c.intimacy?.level).map((c) => c.id),
-  )
+  const blacklist = useContactBlacklistSettings()
   const todos = useCollection<Todo>('todos')
   const ledgers = useCollection<Ledger>('ledgers')
   // @提及「项目」tab 候选源（须在 mentionItems useMemo 之前声明并纳入依赖）
   const mentionProjects = useProjects()
   // 黑名单「单据选择器排除」（缺陷 D15）：@ 提及候选同属「选客户」入口，与表单选择器同口径
   const mentionCustomers = useMemo(
-    () => filterBlacklisted(customers, intimacyCfg, 'excludeFromPicker'),
-    [customers, intimacyCfg],
+    () => filterBlacklisted(customers, blacklist, 'excludeFromPicker'),
+    [customers, blacklist],
   )
   const backlinks = useBacklinks(note)
   // @提及已迁 links：面板数据来自 mention link（保存/删除/恢复自动刷新）
@@ -1130,7 +1129,7 @@ function NoteEditor({ note, initialEditing }: { note: Note; initialEditing: bool
           <>
             {/* 预览开关（Issue #158 二轮）：移到顶部工具条，眼睛图标（完成）左侧，编辑态全程可见 */}
             <PreviewSwitch on={previewOn} onToggle={togglePreview} />
-            <Button size="sm" variant="ghost" icon="visibility" onClick={exitEdit}>
+            <Button size="sm" variant="ghost" icon="visibility" onClick={() => void exitEdit()}>
               完成
             </Button>
             <Button size="sm" variant="ghost" icon="download" onClick={exportMd}>
@@ -1476,8 +1475,6 @@ function NoteEditor({ note, initialEditing }: { note: Note; initialEditing: bool
                   todos={todos}
                   ledgers={ledgers}
                   projects={mentionProjects}
-                  intimacyCfg={intimacyCfg}
-                  scoreRows={scoreRows}
                 />
               ) : (
                 (() => {

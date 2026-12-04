@@ -456,14 +456,14 @@ export default function CustomerFormDrawer({
           </div>
           <div className="mb-3">
             <div className="mb-1.5 text-[0.8571rem] font-medium text-on-surface-variant">
-              归类（可选，用于图谱连线分组着色）
+              归类（可选）
             </div>
             <select
               className={inputCls}
               value={relCategory}
               onChange={(e) => setRelCategory(e.target.value as RelationCategory | '')}
             >
-              <option value="">未归类（图谱按「其他」展示）</option>
+              <option value="">未归类</option>
               {RELATION_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

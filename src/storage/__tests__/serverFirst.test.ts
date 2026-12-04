@@ -51,8 +51,11 @@ it('更新幽灵记录拒绝，回收站墓碑不会被本地物理删替代',as
   expect((await db.customers.get(row.id))?.deleted).toBe(1)
 })
 it('本地专属表仍经本地事务，不触碰服务端',async()=>{
-  const api=transport();await createServerFirstAdapter({transport:api}).transaction(['focusSessions','syncQueue'],tx=>tx.put('focusSessions',{id:'focus',startedAt:1}))
-  expect(api.commit).not.toHaveBeenCalled();expect(await db.focusSessions.get('focus')).toBeTruthy()
+  const api=transport()
+  const batch={id:'batch',label:'冲突删除',reason:'reconcile',createdAt:1,members:[]}
+  await createServerFirstAdapter({transport:api}).transaction(['trashBatches','syncQueue'],tx=>tx.put('trashBatches',batch))
+  expect(api.commit).not.toHaveBeenCalled()
+  expect(await db.trashBatches.get(batch.id)).toEqual(batch)
 })
 it('旧页面的世代固定；恢复后不能取得新世代继续写旧草稿',async()=>{
   const api=transport();const adapter=createServerFirstAdapter({transport:api})

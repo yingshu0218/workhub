@@ -20,7 +20,8 @@ import { useToast } from '@/design-system/Toast'
 import { useCollection } from '@/queries/hooks'
 import { newId, saveTodoWithList } from '@/repositories'
 import type { Todo, Customer, Project } from '@/db/types'
-import { hiddenCustomerIds, useIntimacyConfig } from '@/modules/crm/intimacy'
+import { hiddenCustomerIds } from '@/modules/crm/blacklist'
+import { useContactBlacklistSettings } from '@/modules/crm/blacklistHooks'
 import { splitTodoText, toTodoText } from './title'
 import {
   DEFAULT_TODO_PRIORITY,
@@ -55,7 +56,7 @@ export function TodoFormDrawer({
   const toast = useToast()
   const customers = useCollection<Customer>('customers')
   // 黑名单「单据选择器排除」（缺陷 D15）：被屏蔽客户不进候选，已关联的仍正常回显
-  const pickerHiddenIds = hiddenCustomerIds(customers, useIntimacyConfig(), 'excludeFromPicker')
+  const pickerHiddenIds = hiddenCustomerIds(customers, useContactBlacklistSettings(), 'excludeFromPicker')
   const projects = useCollection<Project>('projects')
   // 标题不再是独立输入（Issue #148）：全文入正文，标题恒由正文首行推导
   const [desc, setDesc] = useState('')
@@ -158,7 +159,7 @@ export function TodoFormDrawer({
     const content = settledTail.text
 
     // 标题口径（Issue #148）：正文首行 trim 后作标题（截断 60 字，空正文回退「未命名待办」）。
-    // 拆分走 `./title` 的 `splitTodoText` —— 与速记转待办、Agent 两条写入口共用同一实现，
+    // 拆分走 `./title` 的 `splitTodoText` —— 与 Agent 写入口共用同一实现，
     // 杜绝「同一动作多条命名规则」（本文件不再自行拼 title/desc）。
     if (!content.trim()) {
       setError('请先写下待办内容')

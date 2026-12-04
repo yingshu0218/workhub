@@ -92,12 +92,6 @@ describe.skipIf(!ONLINE)('演示数据播种（线上）', () => {
     }
     log.push('沟通日志 5 条')
 
-    /* ==================== 4. 健康分档位（演示图谱与健康分） ==================== */
-    for (const [k, level] of [['chen', 'T3'], ['lin', 'T2'], ['zhao', 'T2'], ['zhou', 'T1']] as const) {
-      must(await call('crm_updateCustomer', { customerId: ids[k], intimacyLevel: level }), `档位 ${k}`)
-    }
-    log.push('健康分档位 4 个（T3 / T2 / T2 / T1）')
-
     /* ==================== 5. 项目（含一个已归档） ==================== */
     for (const [k, name, cust, budget] of [
       ['brand', '星野科技品牌升级', 'chen', 120000],

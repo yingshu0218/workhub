@@ -6,15 +6,9 @@ import type { SkinStyleId } from '@/shared/theme'
  * 设置页共享基础件（**自 SettingsPage.tsx 拆出** · 审计 C-7/C-10 · 2026-10-21）
  *
  * 抽出理由：`SettingsPage.tsx` 曾 1648 行、8 个 tab 内联，本文件承担其中的
- * 「可复用容器」角色（SkinThumb / Section / Toggle / Segmented + 两个纯工具函数），
+ * 「可复用容器」角色（SkinThumb / Section / Segmented），
  * 使 tab 段可以被拆成独立文件而不各自复制这些容器。
  *
- * ⚠️ **Toggle 的实现口径**（收口 C-10 的一处真实漂移）：
- * 本仓原先有两份 Toggle —— 这里一份（`left-0.5 / left-[22px]`）与
- * `modules/moduleConfig/parts.tsx` 一份（`translate-x`）。后者已按 DESIGN.md 规则 1
- * 改为位移（`left` 每帧触发 layout，`translate` 只走合成层）。
- * 本文件**采用 translate 版本**，两份实现据此统一（视觉等价：44px 容器 − 20px 滑块 = 24px 行程）。
- * 审计第三批（2026-11-01）起本文件是**唯一实现**，`moduleConfig/parts.tsx` 仅 `export { Toggle }` 转出。
  *
  * ⚠️ **Segmented 未与 finance 版合并**：`modules/finance/FinancePage.tsx` 另有同名组件，
  * 但两者**视觉与签名都不同**（本版 `nav-item` 风格 + 泛型 `format`；finance 版
@@ -93,32 +87,6 @@ export function SkinThumb({ id }: { id: SkinStyleId }) {
   }
 }
 
-/**
- * 下载实现已收口到 `@/shared/download`（P2 #42）。
- * 原实现在此同步调用 `URL.revokeObjectURL`，Safari 下会在浏览器真正读到 Blob 之前
- * 就把对象 URL 释放掉 —— 表现为「点了导出没反应 / 文件 0 字节」，且只在换浏览器时暴露。
- */
-
-/** CSV 序列化：含逗号/引号/换行的字段引号包裹转义，\uFEFF BOM 兼容 Excel 直开 */
-
-export function toCsv(headers: string[], rows: (string | number)[][]): string {
-  const esc = (v: string | number) => {
-    const s = String(v ?? '')
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  return '\uFEFF' + [headers, ...rows].map((r) => r.map(esc).join(',')).join('\r\n')
-}
-
-/** Blob → base64 dataUrl（附件导出用：Blob 不可 JSON 序列化） */
-export function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(blob)
-  })
-}
-
 export function Section({
   icon,
   title,
@@ -152,37 +120,6 @@ export function Section({
       </div>
       {children}
     </Card>
-  )
-}
-
-export function Toggle({
-  checked,
-  onChange,
-  disabled,
-}: {
-  checked: boolean
-  onChange: (v: boolean) => void
-  disabled?: boolean
-}) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-        checked ? 'bg-primary' : 'bg-outline-variant'
-      }`}
-      onClick={() => onChange(!checked)}
-    >
-      {/* 开关滑块：用 translate-x 而非 left 做位移 —— left 每帧触发 layout，translate 只走合成层
-          （DESIGN.md 规则 1）。视觉等价：容器 w-11(44px) − 滑块 w-5(20px) = 24px 行程。
-          此实现与 modules/moduleConfig/parts.tsx 统一（本轮收口 C-10 的漂移）。 */}
-      <span
-        className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-[calc(var(--motion-duration-base)*var(--motion-duration-scale))] ${
-          checked ? 'translate-x-[24px]' : 'translate-x-0'
-        }`}
-      />
-    </button>
   )
 }
 

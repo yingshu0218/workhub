@@ -29,8 +29,8 @@ export function DensityTab({
         <div className="anim-enter space-y-4">
           <Section
             icon="format_color_fill"
-            title="通用强调色"
-            desc="用于登录等通用界面；业务模块的按钮、选中态和链接使用各自主题色"
+            title="全局强调色"
+            desc="按钮、选中态和链接共用的主题色"
             badge="实时生效"
           >
             <div className="flex flex-wrap gap-3">
@@ -104,14 +104,15 @@ export function TypographyTab({
         <div className="anim-enter space-y-4">
           <Section
             icon="text_fields"
-            title="字体组合"
-            desc="切换全局 font-sans 字体栈，12 组风格预设（黑体/衬线/楷体/等宽/仿宋/草体等）"
+            title="字体预设"
+            desc="12 组字体组合，包含黑体、衬线、楷体和等宽等风格"
             badge="实时生效"
           >
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
               {FONT_PRESETS.map((p) => (
                 <button
                   key={p.id}
+                  aria-pressed={(settings.typography.fontPreset ?? 'inter') === p.id}
                   className={`rounded-xl border p-4 text-left transition-colors ${
                     (settings.typography.fontPreset ?? 'inter') === p.id
                       ? 'border-primary bg-primary-fixed/40'

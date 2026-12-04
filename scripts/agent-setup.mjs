@@ -740,7 +740,7 @@ function isInstalled(target) {
 const POINTER_BODY = `本项目的完整规则在 **\`AGENTS.md\`**（仓库根目录），请以它为准。
 
 为避免多份规则漂移，这里**刻意不复述内容**：技术栈、目录地图、常用命令、工程纪律（事件永在事务之后 /
-单一事实源 / 幽灵记录一律可操作错误 / 读工具限幅）、提交规范（同 commit 更新 PROGRESS.md + 追加 Changelog）、
+单一事实源 / 幽灵记录一律可操作错误 / 读工具限幅）、提交规范（同 commit 更新 PROGRESS.md）、
 禁区与协作节奏，全部只维护在 AGENTS.md 一处。
 
 改动规则请改 AGENTS.md，不要再往本文件里加内容。`

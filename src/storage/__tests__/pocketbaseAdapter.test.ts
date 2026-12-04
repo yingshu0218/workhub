@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPocketBaseAdapter } from '@/storage/pocketbase'
+import { stagePlan } from '@/storage/commandPlan'
 
 /**
  * PocketBaseAdapter 单测（agentOps 服务端化 P2，只读）
@@ -247,6 +248,34 @@ describe('PocketBaseAdapter（服务端只读）', () => {
       table: 'links',
       scope: { where: { deleted: 0, fromType: 'notes', toType: 'noteFolders', kind: 'member' } },
     })
+  })
+
+  it('关系复活计划只按精确 ID 查墓碑，用版本读取替代集合扫描', async () => {
+    const calls: unknown[] = []
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const call = JSON.parse(String(init?.body))
+      calls.push(call)
+      const id = call.scope.ids?.[0]
+      return Response.json({ items: id === 'lk-history' && call.scope.where.deleted === undefined
+        ? [{ id, kind: 'relation', deleted: 1, rev: 8 }]
+        : [] })
+    }) as unknown as typeof fetch
+    const adapter = createPocketBaseAdapter({
+      baseUrl: 'http://127.0.0.1:9999', agentKey: 'wh_synthetic_agent_key',
+      agentCapabilities: ['link:read', 'link:write'], readLinkTombstones: true, fetchImpl,
+    })
+    const plan = stagePlan(adapter)
+    expect(await plan.tx.get('links', 'lk-history')).toMatchObject({ deleted: 1, rev: 8 })
+    expect(plan.command('generation', 'request_restore_link')).toMatchObject({
+      reads: [{ table: 'links', id: 'lk-history', rev: 8 }], scans: [],
+    })
+    await adapter.list('links')
+    await adapter.get('customers', 'fixture-contact')
+    expect(calls).toEqual([
+      { table: 'links', scope: { where: {}, ids: ['lk-history'] } },
+      { table: 'links', scope: { where: { deleted: 0 } } },
+      { table: 'customers', scope: { where: { deleted: 0 }, ids: ['fixture-contact'] } },
+    ])
   })
 
   it('Agent scoped list 超过 1000 条时拒绝，不截断成镜像', async () => {

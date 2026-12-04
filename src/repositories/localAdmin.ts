@@ -1,6 +1,6 @@
 import { clientSession,requireClientSession } from '@/storage/clientSession'
 import { db } from '@/db/db'
-import type { Attachment, FocusSession } from '@/db/db'
+import type { Attachment } from '@/db/db'
 import type { Table } from 'dexie'
 import type { Settings } from '@/db/types'
 import { DEFAULT_SETTINGS } from '@/db/types'
@@ -11,29 +11,11 @@ import { eventBus } from '@/shared/eventBus'
 /**
  * 浏览器本地管理仓储（agentOps 服务端化 P3 自 repositories/index.ts 拆出）
  *
- * 拆出动机：settingsRepo / focusSessionRepo / resetLocalData / restoreFromJson
+ * 拆出动机：settingsRepo / resetLocalData / restoreFromJson
  * 直用 Dexie（db.*），而 index.ts 的执行链部分（repo 工厂 + 复合函数）必须保持零 db——
  * 服务端执行器 bundle（agent/serverReads.ts → executor → repositories）不能拖 Dexie。
  * 本文件**只在浏览器侧被引用**（UI/设置页/存档导入导出）；AI 执行链绝不 import 它。
- * 语义与原实现逐行一致。
  */
-
-/**
- * 专注会话瞬态仓储（本地推导数据，不进同步队列 —— 开发计划 2.3）
- * 仅供导出/恢复使用，写入不走 repository.put（避免误盖章入队）
- */
-export const focusSessionRepo = {
-  list(): Promise<FocusSession[]> {
-    return db.focusSessions.toArray()
-  },
-  async bulkPut(items: FocusSession[]): Promise<void> {
-    if (items.length === 0) return
-    await db.transaction('rw', [db.focusSessions], async () => {
-      await db.focusSessions.bulkPut(items)
-    })
-  },
-}
-
 
 /**
  * 设置 singleton 仓储（Phase 6）—— 本地偏好，不进同步队列
@@ -120,8 +102,6 @@ export const settingsRepo = {
     // ⚠️ 事件永在事务之后（AGENTS.md §6.1）：emit 必须在 db.transaction **commit 之后**。
     // 此前 emit 写在事务体内（put 之后、commit 之前）—— 事务一旦回滚，订阅方（effects.ts
     // 的 applySettingsToDom、graph/themes.ts 的画布主题）已应用一份**未落库**的设置 = 幽灵状态。
-    // 全仓其余 6 处 emit（repositories/index.ts、crm/intimacy/config.ts、quickCapture.ts）
-    // 都严格在事务块之外，此处曾是唯一反例。
     if(context)requireClientSession(context)
     eventBus.emit('settings:changed', { settings: merged })
     return merged
@@ -185,7 +165,7 @@ const RESTORE_TABLES = [
   'habitLogs',
   'trophies',
   'attachments',
-  'focusSessions',
+  'focusSessions', // 兼容含旧版历史会话的本地存档
   'todoLists',
   'noteFolders',
   'projects',

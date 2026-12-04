@@ -36,7 +36,7 @@ const available = new Set(
 )
 
 /** 收集源码中引用的图标名（含 -fill 变体：fill 变体缺失时回落到基础名，故两者都算命中） */
-const used = new Map() // name -> [file:line]
+const used = new Map() // 图标名映射到文件位置数组
 const patterns = [
   /name="([a-z0-9_]+)"/g,
   /\bicon="([a-z0-9_]+)"/g,

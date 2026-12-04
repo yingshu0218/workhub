@@ -1,7 +1,6 @@
 import { storage } from '@/storage'
 import { archivedLast, fuzzyMatch, fuzzySort, isProjectArchived } from '@/shared/search'
-// 直读层从 intimacy/direct 引（纯：零 react/Dexie）——barrel 会拖 config.ts 的响应式链，服务端 bundle 禁入
-import { filterBlacklisted, getIntimacyConfig } from '@/modules/crm/intimacy/direct'
+import { filterBlacklisted, getContactBlacklistSettings } from '@/modules/crm/blacklist'
 import type { Customer, Habit, Ledger, Note, Project, Todo } from '@/db/types'
 
 /**
@@ -94,7 +93,7 @@ async function buildPool(type: ResolvableType): Promise<ResolveCandidate[]> {
       const rows = alive((await storage.list<Customer>('customers')).slice(0, MAX_SCAN))
       // 黑名单「单据选择器排除」（缺陷 D15）：消解器是 Agent 侧的「选客户」入口，
       // 与 UI 选择器同口径 —— 否则 AI 仍能把被开关排除的客户关联到单据上（绕过开关）。
-      const cfg = await getIntimacyConfig()
+      const cfg = await getContactBlacklistSettings()
       return filterBlacklisted(rows, cfg, 'excludeFromPicker').map((c) => ({
         id: c.id,
         type,

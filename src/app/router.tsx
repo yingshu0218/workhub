@@ -23,13 +23,13 @@ const ContactPage = lazy(() => import('@/modules/activities/ContactPage'))
 const TimelinePage = lazy(() => import('@/modules/activities/TimelinePage'))
 const RecordsPage = lazy(() => import('@/modules/activities/RecordsPage'))
 const MorePage = lazy(() => import('./MorePage'))
+const OperationsPage = lazy(() => import('@/modules/activities/OperationsPage'))
 const PersonalRecordPage = lazy(() => import('@/modules/activities/RecordPage'))
 const NotesPage = lazy(() => import('@/modules/notes/NotesPage'))
 const NoteEditorPage = lazy(() => import('@/modules/notes/NoteEditorPage'))
 const ProfilePage = lazy(() => import('@/modules/identity/ProfilePage'))
 const SettingsPage = lazy(() => import('@/modules/settings/SettingsPage'))
 const TrashPage = lazy(() => import('@/modules/trash/TrashPage'))
-const ModuleConfigPage = lazy(() => import('@/modules/moduleConfig/ModuleConfigPage'))
 const ProjectsPage = lazy(() => import('@/modules/projects/ProjectsPage'))
 const ProjectDetailPage = lazy(() => import('@/modules/projects/ProjectDetailPage'))
 const InspirationPage = lazy(() => import('@/modules/inspiration/InspirationPage'))
@@ -70,13 +70,14 @@ function Shell() {
         {/* 路由切换入场动画。
             · key 与外层 ErrorBoundary 同源 —— 外层已重建整棵子树、动画本就会重播，
               这里显式再钉一次是**防御性冗余**：日后若有人去掉外层的 key，动画不会静默失效。
-            · `min-h-full` 是必需的：/inspiration 用 `h-[calc(100%+3rem)]` 依赖父级确定高度，
+            · 首页用 `h-full` 把剩余高度分给概览卡。其他页保留 `min-h-full`，
+              `/inspiration` 用 `h-[calc(100%+3rem)]` 依赖父级确定高度，
               包一层普通 div 会把百分比基准变成 auto、整页塌成内容高度。
               也刻意**不加** overflow-hidden（会切断 main 的滚动）。
             · 动效本身走 .anim-page（`backwards` 填充）—— 若用 both，
               画布/全幅页里 `position: fixed` 的弹层会把 wrapper 的 transform 当成包含块，
               遮罩盖不住侧栏与页头。详见 src/styles/index.css 的说明。 */}
-        <div key={pathname} className="anim-page min-h-full">
+        <div key={pathname} className={pathname === '/' ? 'anim-page h-full' : 'anim-page min-h-full'}>
           {/* Suspense 必须在 wrapper **内部**：fallback 与真实页面共享同一个 min-h-full 容器，
               避免懒加载页面切进来时高度基准变化导致的一次跳动。 */}
           <Suspense fallback={<RouteLoading />}>
@@ -112,6 +113,7 @@ const router = createBrowserRouter([
       { path: '/more', element: <MorePage /> },
       { path: '/records', element: <RecordsPage /> },
       { path: '/record/:table/:id', element: <RecordsPage detail /> },
+      { path: '/operations', element: <OperationsPage /> },
       { path: '/operations/request/:requestId', element: <PersonalRecordPage operation /> },
       { path: '/activities/:id', element: <PersonalRecordPage /> },
       { path: '/interactions/:id', element: <PersonalRecordPage /> },
@@ -126,9 +128,7 @@ const router = createBrowserRouter([
       { path: '/inspiration', element: <InspirationPage /> },
       { path: '/settings', element: <SettingsPage /> },
       { path: '/trash', element: <TrashPage /> },
-      { path: '/module-config', element: <ModuleConfigPage /> },
-      { path: '/module-config/:moduleId', element: <ModuleConfigPage /> },
-      { path: '/module-config/:moduleId/:itemId', element: <ModuleConfigPage /> },
+      { path: '/module-config/*', element: <Navigate to="/settings" replace /> },
       // ⚠️ catch-all 必须放最后：没有它，任何敲错的地址都会命中 React Router 的默认错误页
       // （英文「Unexpected Application Error! 404 Not Found」+ 连侧栏都没有），而不是应用内的 404
       { path: '*', element: <NotFoundPage /> },

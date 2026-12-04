@@ -10,9 +10,6 @@ import CommandPalette from './CommandPalette'
 import MobileTabBar from './MobileTabBar'
 import { ToastProvider } from '@/design-system/Toast'
 import { usePresence } from '@/shared/usePresence'
-import { moduleForPath, moduleThemeStyle } from '@/shared/moduleTheme'
-import { useModuleTheme } from '@/shared/useModuleTheme'
-import QuickCapture from '@/modules/notes/QuickCapturePanel'
 import { DEFAULT_WORKSPACE_SUB, useIdentity } from '@/modules/identity'
 import {
   SIDEBAR_WIDTH_COLLAPSED,
@@ -39,22 +36,25 @@ const NAV_ITEMS = [
   { to: '/inspiration', icon: 'bolt', label: '灵感闪现' },
 ]
 
+const SETTINGS_ITEMS = [
+  { to: '/trash', icon: 'settings_backup_restore', label: '回收站' },
+  { to: '/operations', icon: 'receipt_long', label: '操作日志', childPrefixed: true },
+  { to: '/settings', icon: 'settings', label: '系统设置' },
+]
+const ALL_NAV_ITEMS = [...NAV_ITEMS, ...SETTINGS_ITEMS]
+
 /**
  * 侧栏选中判定（Issue #128）——「菜单选中后色块高亮一直存在」的修复。
  *
- * 成因：NavLink 默认 `isActive` 是**前缀匹配**，`/todo` 在进入 `/module-config/...`、
- * `/todo/xxx` 等更长路径时仍被判为 active，色块一直挂着（视觉上像"卡住了"）。
+ * NavLink 默认前缀匹配，未登记的子路径会误点亮菜单。
  *
  * 口径：只有**当前页面就属于该菜单**才高亮——
  * - `/`      仅根路径（end 精确）
- * - 下列「有子路由」的菜单：该段自身及其子路径都算（如 `/crm/canvas` 仍属客户管理、
- *   `/module-config/crm/intimacy` 仍属功能配置）
- * - 其余一律精确匹配：跨到别的模块（如 /todo → /module-config）立即失去高亮
+ * - 登记了子路由的菜单包含该段及其子路径，如 `/operations/:id` 仍属操作日志。
+ * - 其余菜单精确匹配。
  */
 const NAV_CHILD_PREFIXED = new Set<string>([
-  ...NAV_ITEMS.filter((i) => 'childPrefixed' in i && i.childPrefixed).map((i) => i.to),
-  // 功能配置菜单不在 NAV_ITEMS 里（渲染在侧栏底部独立区块），单独登记
-  '/module-config',
+  ...ALL_NAV_ITEMS.filter((i) => 'childPrefixed' in i && i.childPrefixed).map((i) => i.to),
 ])
 export function isNavItemActive(pathname: string, to: string): boolean {
   if (to === '/') return pathname === '/'
@@ -77,7 +77,6 @@ const TITLES: Record<string, string> = {
   '/inspiration': '灵感闪现',
   '/settings': '系统设置',
   '/trash': '回收站',
-  '/module-config': '功能配置',
 }
 
 /** 工作区条目（原型 19-dashboard-account）：切换仅改 UI 选中态，数据隔离 Phase 7 后考虑 */
@@ -126,17 +125,14 @@ function SyncBadge() {
 
 function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation()
-  useModuleTheme(pathname)
   const navigate = useNavigate()
-  // /crm/:id/timeline 与 /module-config/... 为动态段路由，TITLES 精确匹配不到，先按前缀识别
-  // 首页刻意不显示页面级标题：仪表盘自己已有问候标题，再挂一个「Focus Synchronizer」
-  // 就是一层无信息量的旁白（2026-11-03 用户裁定删掉）
+  // 联系人时间线含动态段，顶栏用显式名称避免回退为联系人列表。
+  // 首页已有问候标题，顶栏只给其他页面标注当前位置。
   const title =
     pathname === '/' ? '' :
     (pathname.match(/^\/crm\/[^/]+\/timeline$/) ? TITLES['/crm/:id/timeline'] : undefined) ??
-    (pathname.startsWith('/module-config') ? TITLES['/module-config'] : undefined) ??
     TITLES[pathname] ??
-    NAV_ITEMS.find((n) => pathname.startsWith(n.to))?.label ??
+    ALL_NAV_ITEMS.find((n) => isNavItemActive(pathname, n.to))?.label ??
     '寻鸽工作台'
 
   // ⌘K 命令面板（走统一快捷键注册表）
@@ -182,6 +178,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   }
   // 桌面断点以下侧栏整体隐藏（MobileTabBar 接管），悬停态随之失效
   const railOpen = collapsed && hoverOpen
+  const iconOnly = collapsed && !railOpen
+  const navAlignment = iconOnly ? 'justify-center px-0' : 'gap-3 px-3'
 
   // 当前用户身份（Issue #123）：名字/工作区名唯一事实源，默认「阿蓝」
   const identity = useIdentity()
@@ -233,24 +231,22 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           onMouseEnter={collapsed ? openHover : undefined}
           onMouseLeave={collapsed ? closeHover : undefined}
         >
-          <div className={`flex items-center gap-2.5 py-5 ${railOpen ? 'px-5' : 'justify-center px-2'}`}>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
-              <Icon name="flight_takeoff" fill />
-            </div>
-            {railOpen && (
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[1.0714rem] font-bold leading-tight">寻鸽工作台</div>
-                <div className="truncate text-[0.7857rem] text-outline">Nexus Workspace</div>
+          {/* 折叠轨只放居中的展开按钮，品牌和按钮并排会超出 56px。 */}
+          <div className={`flex h-[68px] shrink-0 items-center gap-2.5 ${iconOnly ? 'justify-center px-2' : 'px-3'}`}>
+            {!iconOnly && (
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
+                  <Icon name="flight_takeoff" fill />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-[1.0714rem] font-bold leading-tight">寻鸽工作台</div>
+                  <div className="truncate text-[0.7857rem] text-outline">Nexus Workspace</div>
+                </div>
               </div>
             )}
-            {/* 伸缩按钮。三态语义统一为「按下后往哪边走」：
-                - 图标轨未展开 → 面板展开图标（点一下钉住展开）
-                - 图标轨悬浮展开 / 完整侧栏 → 面板收起图标 */}
             <button
               type="button"
-              className={`shrink-0 rounded-lg p-1.5 text-outline transition-colors hover:bg-surface-hover hover:text-on-surface ${
-                railOpen ? 'ml-auto' : ''
-              }`}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-outline transition-colors hover:bg-surface-hover hover:text-on-surface"
               onClick={() => {
                 closeHover()
                 setHoverOpen(false)
@@ -258,13 +254,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               }}
               title={collapsed ? '展开左侧菜单（⌘B）' : '收起左侧菜单（⌘B）'}
               aria-label={collapsed ? '展开左侧菜单' : '收起左侧菜单'}
-              aria-expanded={!collapsed}
+              aria-expanded={!iconOnly}
             >
               <Icon name={collapsed ? 'left_panel_open' : 'left_panel_close'} size={20} />
             </button>
           </div>
 
-          <nav className={`flex-1 space-y-0.5 overflow-y-auto ${railOpen ? 'px-3' : 'px-2'}`}>
+          <nav aria-label="工作区" className={`min-h-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto px-2 ${iconOnly ? '[scrollbar-width:none]' : ''}`}>
             {NAV_ITEMS.map((item) => {
               /* 特设高亮：工作台（置顶）+ 灵感闪现（置底）与中部常规项做视觉区分，
                  保持设计 token 驱动，随深浅模式 / 主题包 / 皮肤自动适配 */
@@ -276,22 +272,18 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   : undefined
               const isFirst = item.to === '/'
               const isActive = isNavItemActive(pathname, item.to)
-              // 图标轨态（收起且未浮出）：只留图标，名称交给 title 悬浮提示
-              const iconOnly = collapsed && !railOpen
               return (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={isFirst}
-                  data-module={moduleForPath(item.to)}
-                  style={moduleThemeStyle(moduleForPath(item.to))}
                   title={iconOnly ? item.label : undefined}
+                  aria-label={iconOnly ? item.label : undefined}
                   className={() => {
-                    // NavLink 默认前缀匹配会把「待办事项」在 /module-config 等路径下误判为选中
                     // （Issue #128：色块高亮一直存在），统一改用 isNavItemActive 做精确/受控段判定
                     return [
-                      'module-theme app-nav-link flex items-center gap-3 rounded-lg px-3 py-2 text-[0.9643rem] transition-all',
-                      iconOnly ? 'justify-center px-0' : '',
+                      'app-nav-link flex items-center rounded-lg py-2 text-[0.9643rem] transition-all',
+                      navAlignment,
                       isActive ? 'is-active' : '',
                       featured === 'workbench'
                         ? isActive
@@ -299,7 +291,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                           : 'font-medium text-primary hover:bg-primary-fixed/70'
                         : featured === 'inspire'
                           ? isActive
-                            ? 'border border-primary bg-gradient-to-r from-primary to-primary-container font-semibold text-on-primary shadow-[0_2px_10px_rgba(0,0,0,0.2)]'
+                            ? 'border border-primary bg-gradient-to-r from-primary to-primary-hover font-semibold text-on-primary shadow-[0_2px_10px_rgba(0,0,0,0.2)]'
                             : 'border border-primary/30 bg-primary-fixed/40 font-medium text-primary hover:border-primary hover:bg-primary-fixed/70'
                           : isActive
                             ? 'bg-primary-fixed font-semibold text-primary'
@@ -309,87 +301,42 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                       .join(' ')
                   }}
                 >
-                  <Icon name={item.icon} className="module-nav-icon" />
+                  <Icon name={item.icon} />
                   {!iconOnly && item.label}
                 </NavLink>
               )
             })}
           </nav>
 
-          <div className={railOpen ? 'p-3' : 'px-2 py-3'}>
-            {/* 侧栏快速便签（Issue #70）：设置分隔线上方，Enter 存一条正式 Note。
-                图标轨态下收成一枚图标钮（挂 title 提示），点它先浮出侧栏再展开输入。 */}
-            <QuickCapture collapsed={collapsed && !railOpen} />
-          </div>
-
-          <div className={`border-t border-outline-variant/40 ${railOpen ? 'p-3' : 'px-2 py-3'}`}>
-            <NavLink
-              to="/trash"
-              style={moduleThemeStyle('trash')}
-              title={collapsed && !railOpen ? '回收站' : '恢复最近删除的客户、流水、待办、笔记等'}
-              className={() =>
-                `module-theme app-nav-link mb-1 flex items-center gap-3 rounded-lg px-3 py-2 text-[0.9643rem] ${
-                  collapsed && !railOpen ? 'justify-center px-0' : ''
-                } ${
-                  isNavItemActive(pathname, '/trash')
-                    ? 'is-active bg-primary-fixed font-semibold text-primary'
-                    : 'text-on-surface-variant hover:bg-surface-hover'
-                }`
-              }
-            >
-              <Icon name="settings_backup_restore" className="module-nav-icon" />
-              {!(collapsed && !railOpen) && '回收站'}
-            </NavLink>
-
-            <NavLink
-              to="/module-config"
-              style={moduleThemeStyle('settings')}
-              title={collapsed && !railOpen ? '功能配置' : '各业务模块的规则配置（与系统设置的界面偏好分开）'}
-              className={() =>
-                `module-theme app-nav-link mb-1 flex items-center gap-3 rounded-lg px-3 py-2 text-[0.9643rem] ${
-                  collapsed && !railOpen ? 'justify-center px-0' : ''
-                } ${
-                  // 功能配置含子路由（/module-config/:moduleId/:itemId），按段判定才正确高亮
-                  isNavItemActive(pathname, '/module-config')
-                    ? 'is-active bg-primary-fixed font-semibold text-primary'
-                    : 'text-on-surface-variant hover:bg-surface-hover'
-                }`
-              }
-            >
-              <Icon name="tune" className="module-nav-icon" />
-              {!(collapsed && !railOpen) && '功能配置'}
-            </NavLink>
-
-            <NavLink
-              to="/settings"
-              style={moduleThemeStyle('settings')}
-              title={collapsed && !railOpen ? '系统设置' : '外观、排版、通知、同步、数据导出等应用级偏好'}
-              className={() =>
-                `module-theme app-nav-link mb-2 flex items-center gap-3 rounded-lg px-3 py-2 text-[0.9643rem] ${
-                  collapsed && !railOpen ? 'justify-center px-0' : ''
-                } ${
-                  isNavItemActive(pathname, '/settings')
-                    ? 'is-active bg-primary-fixed font-semibold text-primary'
-                    : 'text-on-surface-variant hover:bg-surface-hover'
-                }`
-              }
-            >
-              <Icon name="settings" className="module-nav-icon" />
-              {!(collapsed && !railOpen) && '系统设置'}
-            </NavLink>
+          <div className="shrink-0 border-t border-outline-variant/40 px-2 py-3">
+            <nav aria-label="设置与日志" className="mb-2 space-y-0.5">
+              {SETTINGS_ITEMS.map(({to, icon, label}) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  title={iconOnly ? label : undefined}
+                  aria-label={iconOnly ? label : undefined}
+                  className={`app-nav-link flex items-center rounded-lg py-2 text-[0.9643rem] ${navAlignment} ${
+                    isNavItemActive(pathname, to)
+                      ? 'is-active bg-primary-fixed font-semibold text-primary'
+                      : 'text-on-surface-variant hover:bg-surface-hover'
+                  }`}
+                >
+                  <Icon name={icon} />
+                  {!iconOnly && label}
+                </NavLink>
+              ))}
+            </nav>
 
             {/* 账号 / 工作区切换 */}
             <div className="relative" ref={wsRef}>
               <button
-                className={`module-theme app-nav-link flex w-full items-center gap-2.5 rounded-lg px-3 py-2 hover:bg-surface-hover ${
-                  collapsed && !railOpen ? 'justify-center px-0' : ''
-                } ${pathname === '/profile' ? 'is-active bg-primary-fixed' : ''}`}
+                className={`app-nav-link flex w-full items-center rounded-lg py-2 hover:bg-surface-hover ${navAlignment} ${pathname === '/profile' ? 'is-active bg-primary-fixed' : ''}`}
                 onClick={() => CAN_SWITCH_WORKSPACE ? setWsOpen((o) => !o) : navigate('/profile')}
                 title="账号偏好设置"
-                style={moduleThemeStyle('profile')}
               >
                 <Avatar name={identity.name} size={32} />
-                {!(collapsed && !railOpen) && (
+                {!iconOnly && (
                   <>
                     <div className="flex-1 text-left">
                       <div className="text-[0.9286rem] font-medium leading-tight">{identity.name}</div>

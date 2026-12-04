@@ -34,7 +34,7 @@
 
 ## 实体引用规则
 
-无实体引用；建议先 searchEntities 查重。
+无实体引用；先用 listNoteFolders 核对同名文件夹。
 
 ## 典型说法
 

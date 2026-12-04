@@ -61,6 +61,22 @@ describe('个人记忆共享核心', () => {
     expect(command.writes[0].value?.dueAt).toBe(parseTime('2026-11-20'))
     expect(command.intent).toEqual({kind:'amend',input})
   })
+  it('撤销预览拒绝变更历史健康分，保留普通联系人资料撤销', () => {
+    const current = { id: 'contact', name: '现在的姓名', rev: 2, intimacy: { level: 'I7' } }
+    const preview = (level: string) => {
+      const h = fixture({
+        customers: [current],
+        operations: [{ id: 'old-edit', status: 'committed' }],
+        operation_effects: [{
+          id: 'old-effect', operationId: 'old-edit', tableName: 'customers', recordId: 'contact',
+          action: 'update', afterRev: 2, before: { ...current, name: '之前的姓名', intimacy: { level } },
+        }],
+      })
+      return planPersonal(h, 'undo', { operationId: 'old-edit' }, 'gen', 'undo-contact')
+    }
+    expect(() => preview('T1')).toThrow(/FEATURE_RETIRED.*联系人健康分/)
+    expect(preview('I7').writes[0].value).toMatchObject({ name: '之前的姓名', intimacy: { level: 'I7' } })
+  })
   it('事件清理拒绝连带删除仍被其他事实引用的附件',()=>{
     const h=fixture({activities:[{id:'event',rev:1}],attachments:[{id:'file',rev:1}],links:[{id:'one',fromType:'activities',fromId:'event',toType:'attachments',toId:'file'},{id:'two',fromType:'transactions',fromId:'payment',toType:'attachments',toId:'file'}]})
     expect(()=>planPersonal(h,'purge',{targets:[{table:'activities',id:'event',expectedRev:1}]},'generation','request_privacy')).toThrow(/PRIVACY_SCOPE_REQUIRED/)

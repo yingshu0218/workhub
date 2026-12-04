@@ -240,8 +240,8 @@ describe('删除类：软删 + 副作用清单 + 幂等', () => {
   })
 })
 
-describe('crm_updateCustomer：档案编辑与档位三态', () => {
-  it('改 decisionLevel 生效，intimacyLevel=null 清除手动档位', async () => {
+describe('crm_updateCustomer：档案编辑与历史数据兼容', () => {
+  it('修改决策身份同时保留历史屏蔽档案', async () => {
     const id = 'cus:1'
     await db.customers.put({
       id,
@@ -255,7 +255,7 @@ describe('crm_updateCustomer：档案编辑与档位三态', () => {
       email: '',
       address: '',
       relations: [],
-      intimacy: { level: 'T1', updatedAt: 1 },
+      intimacy: { level: 'I7', updatedAt: 1 },
       lastContactAt: 0,
       createdAt: 1,
       updatedAt: 1,
@@ -266,15 +266,14 @@ describe('crm_updateCustomer：档案编辑与档位三态', () => {
     const r = await dispatchAgentTool('crm_updateCustomer', {
       customerId: id,
       decisionLevel: '决策人',
-      intimacyLevel: null,
     })
     expect(r.ok).toBe(true)
     const after = await db.customers.get(id)
     expect(after!.decisionLevel).toBe('决策人')
-    expect(after!.intimacy).toBeUndefined()
+    expect(after!.intimacy).toEqual({ level: 'I7', updatedAt: 1 })
   })
 
-  it('设置档位写 intimacy.level', async () => {
+  it('拒绝退役参数，避免只写部分输入却返回成功', async () => {
     const id = 'cus:2'
     await db.customers.put({
       id,
@@ -295,8 +294,13 @@ describe('crm_updateCustomer：档案编辑与档位三态', () => {
       deleted: 0,
       rev: 1,
     } as never)
-    await dispatchAgentTool('crm_updateCustomer', { customerId: id, intimacyLevel: 'T2' })
-    expect((await db.customers.get(id))!.intimacy?.level).toBe('T2')
+    const result = await dispatchAgentTool('crm_updateCustomer', {
+      customerId: id,
+      name: '旧调用的改名',
+      intimacyLevel: 'T2',
+    })
+    expect(result.ok).toBe(false)
+    expect((await db.customers.get(id))?.name).toBe('李四')
   })
 })
 

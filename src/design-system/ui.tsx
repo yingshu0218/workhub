@@ -196,7 +196,7 @@ export function Button({
     'press inline-flex items-center gap-1.5 rounded-lg font-medium disabled:opacity-50 disabled:pointer-events-none'
   const sizes = size === 'sm' ? 'h-8 px-3 text-[0.9286rem]' : 'h-9 px-4'
   const variants = {
-    primary: 'bg-primary text-on-primary hover:bg-primary-container',
+    primary: 'bg-primary text-on-primary hover:bg-primary-hover',
     ghost: 'border border-primary text-primary hover:bg-primary-fixed/50',
     tonal: 'bg-surface-container-high text-primary hover:bg-primary-fixed',
     danger: 'bg-danger text-on-primary hover:opacity-90',

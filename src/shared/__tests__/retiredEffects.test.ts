@@ -5,7 +5,6 @@ import { db } from '@/db/db'
 import { DEFAULT_SETTINGS, type Habit, type Trophy } from '@/db/types'
 import { habitRepo, trophyRepo } from '@/repositories'
 import { settingsRepo } from '@/repositories/localAdmin'
-import { useFocusStore } from '@/stores/focus'
 import { eventBus } from '../eventBus'
 import { installModuleEffects } from '../effects'
 
@@ -23,23 +22,21 @@ beforeEach(async () => {
 afterEach(() => {
   dispose?.()
   dispose = undefined
-  useFocusStore.getState().abort()
-  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('习惯与奖杯退役后的全局订阅', () => {
-  it('专注仍记录分钟，既有自动联动设置不再触发打卡或奖杯评估', async () => {
+  it('交易创建事件不触发退役模块的自动打卡或奖杯评估', async () => {
     const habit: Habit = {
-      id: 'legacy-focus', name: '深度专注', category: '工作', icon: 'work',
+      id: 'legacy-habit', name: '每日回顾', category: '工作', icon: 'work',
       color: '#336699', motivationNote: '',
       targetMinutes: 1, schedule: '每日', crossModuleSync: true, createdAt: 1,
       updatedAt: 1, rev: 1, deleted: 0,
     }
     const trophy: Trophy = {
-      id: 'legacy-trophy', name: '历史专注奖杯', tier: '铜', rarity: '50%',
-      description: '保留原始记录', icon: 'work', conditionType: 'focus_once_minutes',
+      id: 'legacy-trophy', name: '历史记账奖杯', tier: '铜', rarity: '50%',
+      description: '保留原始记录', icon: 'work', conditionType: 'transactions_total',
       conditionValue: 1, updatedAt: 1, rev: 1, deleted: 0,
     }
     await db.habits.put(habit)
@@ -52,13 +49,8 @@ describe('习惯与奖杯退役后的全局订阅', () => {
     const listHabits = vi.spyOn(habitRepo, 'list')
     const listTrophies = vi.spyOn(trophyRepo, 'list')
     dispose = installModuleEffects()
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
-    useFocusStore.getState().start()
-    vi.setSystemTime(Date.now() + 25 * 60 * 1000)
-    await useFocusStore.getState().finish()
     eventBus.emit('transaction:created', { transactionId: 'legacy-transaction' })
 
-    expect(await db.focusSessions.toArray()).toEqual([expect.objectContaining({ minutes: 25 })])
     expect(listHabits).not.toHaveBeenCalled()
     expect(listTrophies).not.toHaveBeenCalled()
     expect(await db.habits.toArray()).toEqual([habit])

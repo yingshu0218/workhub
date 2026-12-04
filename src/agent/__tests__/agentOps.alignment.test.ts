@@ -154,7 +154,7 @@ describe('CRM / Todo 工具面', () => {
     expect(r.ok).toBe(true)
     const c = await db.customers.get((r.data as { customerId: string }).customerId)
     expect(c?.decisionLevel).toBe('')
-    // 手动分层 tier 已删除（并入健康分）：建客户不应再落任何分层字段
+    // 建客户只写档案字段
     expect(c).not.toHaveProperty('tier')
   })
 

@@ -22,10 +22,12 @@ describe('移动端底部导航：Tab 选中判定', () => {
     expect(isMobileTabActive('/crm', WORKBENCH)).toBe(false)
   })
 
-  it('二级页归到「更多」：待办 / 笔记 / 项目（含子路由）', () => {
+  it('二级页归到「更多」：待办 / 笔记 / 项目 / 操作日志（含子路由）', () => {
     expect(isMobileTabActive('/todo', MORE)).toBe(true)
     expect(isMobileTabActive('/notes/n1', MORE)).toBe(true)
     expect(isMobileTabActive('/projects/p1', MORE)).toBe(true)
+    expect(isMobileTabActive('/operations', MORE)).toBe(true)
+    expect(isMobileTabActive('/operations/request/r1', MORE)).toBe(true)
   })
 
   it('「客户」含画布 / 详情 / 时间线等子路由', () => {
@@ -35,10 +37,10 @@ describe('移动端底部导航：Tab 选中判定', () => {
     expect(isMobileTabActive('/crm-extra', CRM)).toBe(false)
   })
 
-  it('「更多」收拢账号偏好 / 设置 / 功能配置', () => {
+  it('「更多」收拢账号偏好 / 设置 / 回收站', () => {
     expect(isMobileTabActive('/profile', MORE)).toBe(true)
     expect(isMobileTabActive('/settings', MORE)).toBe(true)
-    expect(isMobileTabActive('/module-config/crm/intimacy', MORE)).toBe(true)
+    expect(isMobileTabActive('/trash', MORE)).toBe(true)
   })
 
   it('灵感收拢到更多，事件详情归时间线',()=>{expect(isMobileTabActive('/inspiration',MORE)).toBe(true);expect(isMobileTabActive('/activities/a',MOBILE_TABS[1].matches)).toBe(true)})
@@ -49,13 +51,15 @@ describe('移动端底部导航：Tab 选中判定', () => {
       '/todo',
       '/notes/n1',
       '/projects/p1',
+      '/operations',
+      '/operations/o1',
       '/crm',
       '/crm/c1',
       '/crm/canvas',
       '/finance',
       '/profile',
       '/settings',
-      '/module-config',
+      '/trash',
     ]
     for (const p of paths) {
       const hits = MOBILE_TABS.filter((t) => isMobileTabActive(p, t.matches))

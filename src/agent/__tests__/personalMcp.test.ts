@@ -193,7 +193,8 @@ describe('MCP 独立配对发现', () => {
     }
     const runtime = await list('all-domains')
     const expected = new Map(snapshot.tools.map(({ events: _events, ...tool }) => [tool.name, tool]))
-    expect(runtime).toHaveLength(50)
+    expect(runtime).toHaveLength(49)
+    expect(runtime.some(t => t.name === 'crm_addRelation')).toBe(false)
     for (const tool of runtime) {
       if (tool.name === 'confirm_preview') expect(tool.annotations.readOnlyHint).toBe(false)
       else expect(tool).toEqual(expected.get(tool.name))
@@ -210,7 +211,10 @@ describe('MCP 独立配对发现', () => {
     expect(visible(['habit:read']).sort()).toEqual(['listHabits', 'resolveEntity'])
     expect(visible(['crm:read'])).not.toContain('getCustomer')
     expect(visible(['crm:read', 'link:read'])).toContain('getCustomer')
-    expect(visible(['crm:read', 'link:read', 'link:write'])).toContain('crm_addRelation')
+    const relationWriter = ['crm:read', 'link:read', 'link:write']
+    expect(visible(relationWriter).filter(name => ['link_link', 'crm_addRelation'].includes(name))).toEqual(['link_link'])
+    expect(visible(relationWriter, { ...domains, link: false })).not.toContain('link_link')
+    expect(visible(relationWriter, { ...domains, crm: false })).toContain('link_link')
     expect(visible(['attachment:read', 'attachment:write'])).toEqual(expect.arrayContaining(['get_record', 'query_graph', 'commit_operation', 'preview_delete', 'preview_purge']))
     expect(visible(['attachment:read', 'attachment:write'])).not.toContain('preview_amend')
     const closed = visible(['todo:read', 'todo:write'], { ...domains, todo: false })
@@ -219,6 +223,7 @@ describe('MCP 独立配对发现', () => {
     expect(closed).not.toContain('commit_operation')
     const shared = serverToolsList(domains)
     expect(shared).toHaveLength(50)
+    expect(shared.some(tool => tool.name === 'crm_addRelation')).toBe(true)
     expect(serverToolsList(domains)[0]).toBe(shared[0])
   })
 })

@@ -90,17 +90,24 @@ try {
     habits: { id: 'history-habit', name: '历史习惯', category: '旧资料', schedule: '每日' },
     habitLogs: { id: 'history-log', habitId: 'history-habit', date: '2026-10-01', completedAt: 1 },
     trophies: { id: 'history-trophy', name: '历史奖杯', unlockedAt: 1 },
+    quickNotes: { id: 'history-quick-note', content: '历史速记', convertedTo: 'todo', convertedAt: 1, convertedVia: 'dashboard' },
+  }
+  const edits = {
+    habits: { name: '不得修改' },
+    habitLogs: { date: '2026-10-02' },
+    trophies: { unlockedAt: 2 },
+    quickNotes: { content: '不得修改', convertedTo: 'note' },
   }
   for (const [table, value] of Object.entries(history)) {
     const { id, ...fields } = value
     history[table] = local(await seed(table, { localId: id, ...fields, createdAt: 1, updatedAt: 1, rev: 1, deleted: 0 }))
   }
 
-  await test('三类退役记录新建/编辑/伪装恢复在 commands 与 preview 均拒绝，事务不留副作用', async () => {
-    const before = Object.fromEntries(await Promise.all(['habits', 'habitLogs', 'trophies', 'operations', 'operation_effects'].map(async table => [table, await rows(table)])))
+  await test('退役记录新建/编辑/伪装恢复在 commands 与 preview 均拒绝，事务不留副作用', async () => {
+    const before = Object.fromEntries(await Promise.all([...Object.keys(history), 'operations', 'operation_effects'].map(async table => [table, await rows(table)])))
     for (const [table, value] of Object.entries(history)) {
       for (const creation of [true, false]) {
-        const next = creation ? { ...value, id: value.id + '-new' } : { ...value, name: '不得修改' }
+        const next = creation ? { ...value, id: value.id + '-new' } : { ...value, ...edits[table] }
         const c = command([put(table, next)], [{ table, id: next.id, rev: creation ? null : 1 }], { kind: 'restore' })
         for (const endpoint of ['commands', 'preview']) {
           const result = await api('/api/workhub/' + endpoint, c)
@@ -120,7 +127,7 @@ try {
     for (const table of Object.keys(history)) {
       const old = local((await rows(table))[0])
       const restored = { ...old, deleted: 0, deletedAt: null, restoredAt: Date.now(), trashSnapshot: null }
-      const changed = { ...restored, [table === 'habitLogs' ? 'date' : table === 'trophies' ? 'unlockedAt' : 'name']: table === 'trophies' ? 99 : '篡改历史' }
+      const changed = { ...restored, ...edits[table] }
       assert.match((await api('/api/workhub/commands', command([put(table, changed)], [{ table, id: old.id, rev: 2 }], { kind: 'restore' }))).body.error, /FEATURE_RETIRED/)
       restores.push(put(table, restored))
     }
@@ -135,14 +142,16 @@ try {
   })
 
   await test('旧待确认计划不能提交，已提交回执重试保持成功，其他业务继续写入', async () => {
-    const value = { ...history.habits, id: 'old-pending-habit' }
-    const prior = command([put('habits', value)], [{ table: 'habits', id: value.id, rev: null }])
-    await historicOperation(prior, 'awaiting_confirmation')
-    for (const endpoint of ['commands', 'preview']) assert.match((await api('/api/workhub/' + endpoint, prior)).body.error, /FEATURE_RETIRED/)
-    const committed = { ...prior, requestId: 'historic_committed_request' }
-    await historicOperation(committed, 'committed')
-    assert.equal((await good('/api/workhub/commands', committed)).operationId, 'historic-receipt')
-    assert.equal((await rows('habits')).length, 1)
+    for (const table of ['habits', 'quickNotes']) {
+      const value = { ...history[table], id: 'old-pending-' + table }
+      const prior = command([put(table, value)], [{ table, id: value.id, rev: null }])
+      await historicOperation(prior, 'awaiting_confirmation')
+      for (const endpoint of ['commands', 'preview']) assert.match((await api('/api/workhub/' + endpoint, prior)).body.error, /FEATURE_RETIRED/)
+      const committed = { ...prior, requestId: 'historic_committed_' + table }
+      await historicOperation(committed, 'committed')
+      assert.equal((await good('/api/workhub/commands', committed)).operationId, 'historic-receipt')
+      assert.equal((await rows(table)).length, 1)
+    }
     const task = put('todos', { id: 'still-supported', title: '仍可创建待办', status: 'todo' })
     await good('/api/workhub/commands', command([task], [{ table: 'todos', id: task.id, rev: null }]))
     assert.equal((await rows('todos'))[0].title, '仍可创建待办')
@@ -175,11 +184,13 @@ try {
   })
 
   await test('历史永久清理仍执行既有墓碑和删除登记协议', async () => {
-    const log = local((await rows('habitLogs'))[0])
-    await good('/api/workhub/commands', command([put('habitLogs', { ...log, deleted: 1, deletedAt: Date.now() })], [{ table: 'habitLogs', id: log.id, rev: log.rev }]))
-    await good('/api/workhub/commands', command([{ table: 'habitLogs', id: log.id, kind: 'delete' }], [{ table: 'habitLogs', id: log.id, rev: log.rev + 1 }]))
-    assert.equal((await rows('habitLogs')).length, 0)
-    assert.ok((await rows('deletion_registry')).some(row => row.tableName === 'habitLogs' && row.recordId === log.id))
+    for (const table of ['habitLogs', 'quickNotes']) {
+      const record = local((await rows(table))[0])
+      await good('/api/workhub/commands', command([put(table, { ...record, deleted: 1, deletedAt: Date.now() })], [{ table, id: record.id, rev: record.rev }]))
+      await good('/api/workhub/commands', command([{ table, id: record.id, kind: 'delete' }], [{ table, id: record.id, rev: record.rev + 1 }]))
+      assert.equal((await rows(table)).length, 0)
+      assert.ok((await rows('deletion_registry')).some(row => row.tableName === table && row.recordId === record.id))
+    }
   })
   console.log(JSON.stringify({ passed: tests.length, tests, isolatedRoot: temp }))
 } finally {

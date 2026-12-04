@@ -1,20 +1,14 @@
 import type { CSSProperties } from 'react'
 
-/** 同一模块在导航、页面和时间线中沿用同一个色相；状态色仍由原有 success/danger 表达。 */
+/** 事件类别配色只标记事实类型，页面主题色由全局外观设置提供。 */
 export const MODULE_THEMES = {
-  dashboard: { label: '工作台', icon: 'dashboard', light: '#1d4ed8', dark: '#93c5fd' },
   todo: { label: '待办事项', icon: 'check_circle', light: '#854d0e', dark: '#fcd34d' },
   finance: { label: '收支管理', icon: 'account_balance_wallet', light: '#047857', dark: '#6ee7b7' },
   crm: { label: '联系人', icon: 'group', light: '#be185d', dark: '#f9a8d4' },
   notes: { label: '笔记', icon: 'description', light: '#7e22ce', dark: '#d8b4fe' },
   projects: { label: '事项', icon: 'folder', light: '#4338ca', dark: '#a5b4fc' },
   timeline: { label: '时间线', icon: 'timeline', light: '#0e7490', dark: '#67e8f9' },
-  graph: { label: '关系图谱', icon: 'hub', light: '#0f766e', dark: '#5eead4' },
   inspiration: { label: '灵感闪现', icon: 'bolt', light: '#9a3412', dark: '#fdba74' },
-  settings: { label: '系统设置', icon: 'settings', light: '#475569', dark: '#cbd5e1' },
-  profile: { label: '个人主页', icon: 'person', light: '#6d28d9', dark: '#c4b5fd' },
-  trash: { label: '回收站', icon: 'settings_backup_restore', light: '#4b5563', dark: '#d1d5db' },
-  more: { label: '更多', icon: 'menu_book', light: '#475569', dark: '#cbd5e1' },
 } as const
 
 export type ModuleThemeId = keyof typeof MODULE_THEMES
@@ -25,18 +19,9 @@ const TABLE_MODULES: Record<string, ModuleThemeId> = {
   projects: 'projects', projectMilestones: 'projects', activities: 'timeline', interactions: 'timeline',
 }
 
-export function moduleForPath(pathname: string): ModuleThemeId {
-  const [, first, second] = pathname.split('/')
-  if (!first) return 'dashboard'
-  if (first === 'record' || first === 'records') return Object.hasOwn(TABLE_MODULES, second) ? TABLE_MODULES[second] : 'timeline'
-  if (first === 'activities' || first === 'operations' || first === 'interactions') return 'timeline'
-  if (first === 'module-config') return second === 'crm' ? 'crm' : 'settings'
-  return Object.hasOwn(MODULE_THEMES, first) ? first as ModuleThemeId : 'dashboard'
-}
-
-export function moduleThemeStyle(module: ModuleThemeId): CSSProperties {
+export function eventCategoryStyle(module: ModuleThemeId): CSSProperties {
   const theme = MODULE_THEMES[module]
-  return { '--module-light': theme.light, '--module-dark': theme.dark } as CSSProperties
+  return { '--event-light': theme.light, '--event-dark': theme.dark } as CSSProperties
 }
 
 const ACTIVITY_CATEGORIES: Record<string, { module: ModuleThemeId; label: string }> = {

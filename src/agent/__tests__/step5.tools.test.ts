@@ -1,9 +1,10 @@
 /** 锁定读工具的投影白名单、软删过滤与返回条数上限。 */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
 import { dispatchAgentTool } from '../executor'
 import { READ_LIMITS } from '../reads'
+import { storage } from '@/storage'
 import type { Customer, Habit, Note, Transaction } from '@/db/types'
 
 function newHabit(id: string, over: Partial<Habit> = {}): Habit {
@@ -195,14 +196,20 @@ async function seedRelated(txnId: string, toType: 'customers' | 'todos' | 'proje
     expect(todo.priorityLabel).toBe('高 · 重要紧急')
   })
 
-  it('searchEntities 支持 types 过滤', async () => {
+  it('searchEntities 只读取 types 指定的表，并保留原结果', async () => {
     await db.customers.put(newCustomer('c1'))
     await db.notes.put({
       id: 'n1', title: '深蓝科技', markdown: 'x', tags: [], backlinks: [], mentions: [],
       createdAt: 1, updatedAt: 0, deleted: 0, rev: 0,
     } as Note)
-    const r = await dispatchAgentTool('searchEntities', { q: '深蓝', types: ['customer'] })
-    expect((r.data!.items as { id: string }[]).map((i) => i.id)).toEqual(['c1'])
+    const list = vi.spyOn(storage, 'list')
+    try {
+      const r = await dispatchAgentTool('searchEntities', { q: '深蓝', types: ['customer'] })
+      expect((r.data!.items as { id: string }[]).map((i) => i.id)).toEqual(['c1'])
+      expect(list.mock.calls).toEqual([['customers']])
+    } finally {
+      list.mockRestore()
+    }
   })
 
   it('读工具有域归属（read）且关闭 read 域后不可见', async () => {

@@ -51,7 +51,7 @@ export function useProjectTransactions(projectId: string | undefined): Transacti
   const list = useQuery<Transaction[]>(
     () =>
       projectId
-        ? // 关联已迁 links（v15）：按 [toType+toId] 索引反查流水 id 再取行（与 useCustomerTransactions 同口径）
+        ? // 关联已迁 links（v15），按 [toType+toId] 反查流水 ID 再读取记录。
           db.links
             .where('[toType+toId]')
             .equals(['projects', projectId])

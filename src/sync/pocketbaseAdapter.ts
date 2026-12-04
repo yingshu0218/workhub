@@ -917,7 +917,7 @@ export function serverFirstCfg(): SyncSettingsView {
   }
 }
 
-/** 该表是否参与同步（服务端有同名/映射集合）；本地专属表（settings/focusSessions…）不推 */
+/** 该表是否参与同步（服务端有同名/映射集合）；本地专属表（如 settings）不推 */
 export function isSyncedTable(table: string): boolean {
   return SYNC_TABLE_SET.has(table)
 }

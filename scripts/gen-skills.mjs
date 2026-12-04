@@ -166,6 +166,7 @@ ${rows}
 4. **按实际预览确认**：普通中/高风险操作使用返回的 \`confirmHint.args\`；个人命令用 \`preview_* → 用户确认 → confirm_preview → ${meta.COMMIT_OPERATION}\`。票据五分钟内一次有效，绑定原客户端与具体计划；
 5. **分域读取正文/历史**：笔记正文用 \`get_record(fields:["markdown"])\`，历史用 \`view:"history"\`，续读复用 generation/revision/cursor；超限结果不能视为完整；
 6. **兼容搜索受限**：独立 Agent 当前不能调用 \`searchEntities\`，请用 \`resolve_contacts\`、\`resolve_topics\`、\`query_tasks\`、\`search_activities\` 与 \`listNotes\` 等定域工具；\`listHabits\` 只读历史，且需要已有 \`habit:read\`（后台当前不签发）。
+7. **独立接入建联**：用 \`link_link\`。旧 \`crm_addRelation\` 继续接受原参数与请求上下文，用于兼容调用和核对旧回执。
 `
 }
 

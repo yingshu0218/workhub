@@ -275,11 +275,10 @@ export async function runToolSweep(mcp: McpClient, deps: SweepDeps = {}): Promis
     need(!d.items?.some((i) => i.fromId === g('todoId') || i.toId === g('todoId')), '解联后 listLinks 仍能查到该 related')
   })
 
-  await kase('crm_updateCustomer', () => ({ customerId: g('customerId'), intimacyLevel: 'T2' }), async () => {
+  await kase('crm_updateCustomer', () => ({ customerId: g('customerId'), title: '项目负责人' }), async () => {
     const c = await invoke('getCustomer', { id: g('customerId') })
     const d = c.data as ReadEnvelope<Record<string, unknown>>
-    const inti = d.items?.[0]?.intimacy as { level?: string } | undefined
-    need(inti?.level === 'T2', `健康分档位期望 T2，实际 ${String(inti?.level)}`)
+    need(d.items?.[0]?.title === '项目负责人', '联系人职位更新未生效')
   })
 
   await kase('project_updateProject', () => ({ projectId: g('projectId'), status: 'archived' }), async () => {

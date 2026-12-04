@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { clientRequest } from '@/platform/request'
 import { endpointBase, endpointFetch } from '@/platform/endpoint'
 import { Button, Card, inputCls } from '@/design-system/ui'
@@ -20,6 +20,11 @@ interface PairIssue {
   code: string
   expiresAt: number
   name: string
+}
+interface PairState {
+  issue: PairIssue | null
+  notice: string
+  copied: boolean
 }
 interface AgentListResponse {
   items: AgentCredential[]
@@ -57,6 +62,8 @@ const STATUS_LABEL: Record<CredentialStatus, string> = {
   stale: '恢复世代已变更',
   revoked: '已撤销',
 }
+const EMPTY_PAIR: PairState = { issue: null, notice: '', copied: false }
+const PAIR_UNAVAILABLE = '该配对码已过期、撤销或恢复世代已变更，请重新生成。'
 
 function relayAddress() {
   const base = endpointBase() || (typeof location === 'undefined' ? '' : location.origin)
@@ -74,54 +81,69 @@ export default function AgentAccessPanel() {
   const [nextOffset, setNextOffset] = useState<number | null>(null)
   const [name, setName] = useState('')
   const [caps, setCaps] = useState<string[]>(DEFAULT_CAPABILITIES)
-  const [issue, setIssue] = useState<PairIssue | null>(null)
+  const [{ issue, notice: pairNotice, copied }, setPair] = useState(EMPTY_PAIR)
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [loadingOffset, setLoadingOffset] = useState<number | null>(null)
   const [error, setError] = useState('')
-  const [pairNotice, setPairNotice] = useState('')
-  const [copied, setCopied] = useState(false)
   const [pairSupported, setPairSupported] = useState<boolean | null>(null)
+  const listRequests = useRef<{ controller?: AbortController }>()
+  const loading = loadingOffset !== null
 
-  async function load(reset = true) {
-    setLoading(true)
+  const loadPage = useCallback(async (offset: number) => {
+    const requests = listRequests.current
+    if (!requests) return
+    requests.controller?.abort()
+    const controller = new AbortController()
+    requests.controller = controller
+    setLoadingOffset(offset)
     setError('')
     try {
-      const offset = reset ? 0 : nextOffset
-      if (offset === null) return
-      const result = (await clientRequest('/api/workhub/agents', {
-        action: 'list',
-        limit: 100,
-        offset,
-      })) as unknown as AgentListResponse
-      if (issue) {
-        const latest = result.items.find((item) => item.id === issue.id)
-        if (latest && latest.status !== 'pending') {
-          setIssue(null)
-          setCopied(false)
-          setPairNotice(
-            latest.pairedAt
-              ? '服务器已记录短码兑换；这不表示客户端已保存凭据或当前在线。'
-              : '该配对码已过期、撤销或恢复世代已变更，请重新生成。',
-          )
+      const result = (await clientRequest(
+        '/api/workhub/agents',
+        { action: 'list', limit: 100, offset },
+        {},
+        controller.signal,
+      )) as unknown as AgentListResponse
+      if (controller.signal.aborted) return
+      setPair((current) => {
+        const issueId = current.issue?.id
+        if (!issueId) return current
+        const latest = result.items.find((item) => item.id === issueId)
+        if (!latest || latest.status === 'pending') return current
+        return {
+          ...EMPTY_PAIR,
+          notice: latest.pairedAt
+            ? '服务器已记录短码兑换；这不表示客户端已保存凭据或当前在线。'
+            : PAIR_UNAVAILABLE,
         }
-      }
+      })
       setItems((old) => {
-        if (reset) return result.items
+        if (offset === 0) return result.items
         const seen = new Set(old.map((item) => item.id))
         return [...old, ...result.items.filter((item) => !seen.has(item.id))]
       })
-      setNextOffset(result.truncated && result.nextOffset !== null ? result.nextOffset : null)
+      setNextOffset(result.truncated ? result.nextOffset ?? null : null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) {
+        requests.controller = undefined
+        setLoadingOffset(null)
+      }
     }
-  }
+  }, [])
+  const refreshList = useCallback(() => loadPage(0), [loadPage])
 
   useEffect(() => {
-    void load()
-  }, [])
+    const requests: { controller?: AbortController } = {}
+    listRequests.current = requests
+    void refreshList()
+    return () => {
+      listRequests.current = undefined
+      requests.controller?.abort()
+    }
+  }, [refreshList])
 
   useEffect(() => {
     let current = true
@@ -148,18 +170,19 @@ export default function AgentAccessPanel() {
     if (busy || pairSupported !== true || !name.trim() || caps.length === 0) return
     setBusy(true)
     setError('')
-    setIssue(null)
-    setPairNotice('')
-    setCopied(false)
+    setPair(EMPTY_PAIR)
     try {
       const result = (await clientRequest('/api/workhub/agents', {
         action: 'preparePair',
         name: name.trim(),
         capabilities: caps,
       })) as { id: string; code: string; expiresAt: number }
-      setIssue({ id: result.id, code: result.code, expiresAt: result.expiresAt, name: name.trim() })
+      setPair({
+        ...EMPTY_PAIR,
+        issue: { id: result.id, code: result.code, expiresAt: result.expiresAt, name: name.trim() },
+      })
       setName('')
-      await load()
+      await refreshList()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -173,8 +196,13 @@ export default function AgentAccessPanel() {
     setError('')
     try {
       await clientRequest('/api/workhub/agents', { action: 'revoke', id: item.id })
-      if (issue?.id === item.id) setIssue(null)
-      await load()
+      setPair((current) =>
+        current.issue?.id === item.id ? { ...EMPTY_PAIR, notice: PAIR_UNAVAILABLE } : current,
+      )
+      setItems((current) => current.map((row) =>
+        row.id === item.id ? { ...row, status: 'revoked', pairExpiresAt: 0 } : row,
+      ))
+      await refreshList()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -200,7 +228,7 @@ export default function AgentAccessPanel() {
     ].join('\n')
     try {
       await navigator.clipboard.writeText(instructions)
-      setCopied(true)
+      setPair((current) => current.issue?.id === issue.id ? { ...current, copied: true } : current)
     } catch {
       setError('无法写入剪贴板，请手动复制下方配对码和指令。')
     }
@@ -303,8 +331,8 @@ export default function AgentAccessPanel() {
             <h2 className="font-semibold">接入记录</h2>
             <p className="text-sm text-outline">“已兑换”仅表示服务端签发了凭据，不表示设备已保存或当前在线。</p>
           </div>
-          <Button variant="ghost" disabled={loading} onClick={() => void load()}>
-            {loading ? '刷新中…' : '刷新列表'}
+          <Button variant="ghost" aria-label="刷新列表" disabled={busy} onClick={() => void refreshList()}>
+            {loadingOffset === 0 ? '刷新中…' : '刷新列表'}
           </Button>
         </div>
         {items.length === 0 && !loading ? <p className="text-sm text-outline">暂无接入记录。</p> : null}
@@ -328,8 +356,8 @@ export default function AgentAccessPanel() {
           ))}
         </div>
         {nextOffset !== null ? (
-          <Button variant="ghost" disabled={loading} onClick={() => void load(false)}>
-            {loading ? '加载中…' : '加载更早的接入记录'}
+          <Button variant="ghost" disabled={loading || busy} onClick={() => void loadPage(nextOffset)}>
+            {loadingOffset === nextOffset ? '加载中…' : '加载更早的接入记录'}
           </Button>
         ) : null}
       </Card>

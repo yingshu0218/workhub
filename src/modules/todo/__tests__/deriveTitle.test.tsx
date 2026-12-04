@@ -5,14 +5,13 @@ import 'fake-indexeddb/auto'
  *
  * 背景：新建待办表单取消独立标题输入，改为单一文本域 —— 正文首行作标题、其余作备注。
  * 本测试锁死两条纪律，防止后续有人再把标题拆回独立字段：
- *   ① 标题推导与速记转待办 quickCaptureTodoTitle 同一口径（首行 trim / 截断 60 / 空文本回退）；
+ *   ① 标题推导沿用首行 trim / 截断 60 / 空文本回退；
  *   ② 编辑回填能把 title + desc 拼回单一正文，且不与历史数据（标题未出现在 desc 首行）打架。
  */
 import { describe, it, expect } from 'vitest'
 import { render, fireEvent } from '@testing-library/react'
 import { waitFor } from '@testing-library/dom'
 import { deriveTodoTitle, joinTodoText, TodoFormDrawer } from '../TodoPage'
-import { quickCaptureTodoTitle } from '@/modules/notes/quickCapture'
 import type { Todo } from '@/db/types'
 
 describe('① 正文首行 → 待办标题', () => {
@@ -24,20 +23,15 @@ describe('① 正文首行 → 待办标题', () => {
     expect(deriveTodoTitle('   写周报  \n细节')).toBe('写周报')
   })
 
-  it('超长首行截断 60 字，与速记口径一致', () => {
+  it('超长首行截断 60 字', () => {
     const long = '甲'.repeat(100)
     expect(deriveTodoTitle(long)).toHaveLength(60)
-    expect(deriveTodoTitle(long)).toBe(quickCaptureTodoTitle(long))
   })
 
   it('空正文回退「未命名待办」（保存前已被空值校验挡住，此处只锁口径）', () => {
     expect(deriveTodoTitle('')).toBe('未命名待办')
   })
 
-  it('与速记转待办同名同规则：同一段文本两条入口得出同一标题', () => {
-    const body = '给客户回电话\n顺便确认合同'
-    expect(deriveTodoTitle(body)).toBe(quickCaptureTodoTitle(body))
-  })
 })
 
 describe('② 编辑回填：title + desc → 单一正文', () => {

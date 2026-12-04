@@ -9,7 +9,6 @@ import type {
   Transaction,
   Todo,
   Note,
-  QuickNote,
   Interaction,
   Project,
   ProjectMilestone,
@@ -323,15 +322,6 @@ export async function seedIfEmpty(): Promise<boolean> {
     },
   ]
 
-  const quickNotes: QuickNote[] = [
-    {
-      id: 'qn1',
-      content: '灵感：给课程学员做一个「AI 旋律生成器」小工具作为赠品',
-      createdAt: now - 3600_000,
-      ...meta(),
-    },
-  ]
-
   const projects: Project[] = [
     {
       id: 'p1',
@@ -400,7 +390,6 @@ export async function seedIfEmpty(): Promise<boolean> {
       db.todos,
       db.notes,
       db.links,
-      db.quickNotes,
       db.projects,
       db.projectMilestones,
       db.meta,
@@ -414,7 +403,6 @@ export async function seedIfEmpty(): Promise<boolean> {
       await db.todos.bulkPut(todos)
       await db.notes.bulkPut(notes)
       await db.links.bulkPut(links)
-      await db.quickNotes.bulkPut(quickNotes)
       await db.projects.bulkPut(projects)
       await db.projectMilestones.bulkPut(milestones)
       await db.meta.put({ key: 'seeded', value: now })

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@/design-system/Icon'
-import { useNavigate } from 'react-router-dom'
-import { deleteNoteCascade, newId, saveNoteWithMentions } from '@/repositories'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { deleteNoteCascade, setNoteFavorite } from '@/repositories'
 import {
   Button,
   Card,
@@ -14,12 +14,14 @@ import {
 import { useToast } from '@/design-system/Toast'
 import { downloadText } from '@/shared/download'
 import dayjs from 'dayjs'
-import { NOTE_PROSE_CSS, renderMarkdown, tagStyle, wordCount } from './shared'
+import { NOTE_PROSE_CSS, renderMarkdown, tagStyle } from './shared'
+import { FAVORITE_NOTE_TAG, isFavoriteNote, wordCount } from './metadata'
 import {
   useNoteList,
   useNoteFolders,
   useNoteFolderIdOf,
   useNoteRecord,
+  useCreateNote,
   createNoteFolder,
   renameNoteFolder,
   deleteNoteFolderCascade,
@@ -42,6 +44,9 @@ type Scope = { kind: 'all' } | { kind: 'folder'; folder: NoteFolder } | { kind: 
 /** 笔记列表页（文库体系：文件夹文件树 + 标签云），路由 /notes */
 export default function NotesPage() {
   const navigate = useNavigate()
+  const [search, setSearch] = useSearchParams()
+  const activeTag = search.get('tag')
+  const favorites = activeTag === FAVORITE_NOTE_TAG
   // 投影查询（审计 P2-6）：只取 id/title/tags/updatedAt/folderId，markdown 不进列表内存
   const notes = useNoteList()
   // 提及已迁 links：角标/搜索统一走 mention link 索引（liveQuery 自动刷新）
@@ -50,8 +55,7 @@ export default function NotesPage() {
   // 归属已迁 links（v16 member）：Map<noteId, folderId> 索引代替行字段
   const folderIdOf = useNoteFolderIdOf()
   const [keyword, setKeyword] = useState('')
-  const [activeTag, setActiveTag] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const { createNote, creating } = useCreateNote()
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
   const [newFolderName, setNewFolderName] = useState('')
   const [addingFolder, setAddingFolder] = useState(false)
@@ -61,6 +65,19 @@ export default function NotesPage() {
   const [confirmFolder, setConfirmFolder] = useState<NoteFolder | null>(null)
   // 重命名文件夹输入弹窗（应用风格，替代 window.prompt）
   const [renameTarget, setRenameTarget] = useState<NoteFolder | null>(null)
+  const favoriteCount = notes.filter((note) => isFavoriteNote(note.tags)).length
+
+  function setActiveTag(tag: string | null) {
+    setSearch(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        if (tag) next.set('tag', tag)
+        else next.delete('tag')
+        return next
+      },
+      { replace: true },
+    )
+  }
 
   /** 标签聚合（含计数），按引用次数降序 */
   const tagCloud = useMemo(() => {
@@ -85,7 +102,9 @@ export default function NotesPage() {
         // 文件树范围过滤：全部 / 指定文件夹 / 未归档根层
         if (scope.kind === 'folder' && folderIdOf.get(n.id) !== scope.folder.id) return false
         if (scope.kind === 'root' && folderIdOf.get(n.id)) return false
-        if (activeTag && !n.tags.includes(activeTag)) return false
+        if (favorites ? !isFavoriteNote(n.tags) : activeTag && !n.tags.includes(activeTag)) {
+          return false
+        }
         if (!kw) return true
         // 搜索范围：标题 + 标签 + 提及实体名（提及名来自 mention link 的 meta.label）
         const mentionLabels = (mentionIndex.get(n.id) ?? [])
@@ -94,24 +113,7 @@ export default function NotesPage() {
         return [n.title, n.tags.join(' '), mentionLabels].join(' ').toLowerCase().includes(kw)
       })
       .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [notes, keyword, activeTag, scope, mentionIndex, folderIdOf])
-
-  /** 新建空笔记并直接进入编辑页 */
-  async function createNote() {
-    if (creating) return
-    setCreating(true)
-    try {
-      const id = newId('note')
-      // 归属已迁 links（v16 member）：新建即在当前文件夹（null = 根层）
-      await saveNoteWithMentions(
-        { id, title: '未命名笔记', markdown: '', tags: [], createdAt: Date.now() },
-        scope.kind === 'folder' ? scope.folder.id : null,
-      )
-      navigate(`/notes/${id}?edit=1`)
-    } finally {
-      setCreating(false)
-    }
-  }
+  }, [notes, keyword, activeTag, favorites, scope, mentionIndex, folderIdOf])
 
   async function handleAddFolder() {
     const name = newFolderName.trim()
@@ -141,7 +143,7 @@ export default function NotesPage() {
   function scopeLabel(): string {
     if (scope.kind === 'folder') return scope.folder.name
     if (scope.kind === 'root') return '未归档'
-    return '全部笔记'
+    return favorites ? '收藏笔记' : '全部笔记'
   }
 
   return (
@@ -149,15 +151,19 @@ export default function NotesPage() {
       <PageHeader
         title="笔记"
         actions={
-          <Button icon="add" onClick={() => void createNote()} disabled={creating}>
+          <Button
+            icon="add"
+            onClick={() => void createNote(scope.kind === 'folder' ? scope.folder.id : null)}
+            disabled={creating}
+          >
             新建笔记
           </Button>
         }
       />
 
-      <div className="flex gap-4">
+      <div className="flex flex-col gap-4 md:flex-row">
         {/* 左栏：文件树体系（文件夹 + 搜索 + 智能彩色标签云） */}
-        <Card className="w-64 shrink-0 self-start p-4">
+        <Card className="w-full shrink-0 self-start p-4 md:w-64">
           <div className="mb-3 text-[0.8571rem] font-medium uppercase tracking-wide text-on-surface-variant">
             文库体系（{notes.length}）
           </div>
@@ -187,8 +193,21 @@ export default function NotesPage() {
               icon="library_books"
               label="全部笔记"
               count={notes.length}
-              active={scope.kind === 'all'}
-              onClick={() => setScope({ kind: 'all' })}
+              active={scope.kind === 'all' && !activeTag}
+              onClick={() => {
+                setScope({ kind: 'all' })
+                setActiveTag(null)
+              }}
+            />
+            <TreeNode
+              icon="star"
+              label="收藏笔记"
+              count={favoriteCount}
+              active={scope.kind === 'all' && favorites}
+              onClick={() => {
+                setScope({ kind: 'all' })
+                setActiveTag(FAVORITE_NOTE_TAG)
+              }}
             />
             {folders.map((f) => (
               <TreeNode
@@ -282,19 +301,27 @@ export default function NotesPage() {
 
         {/* 右侧：笔记列表（updatedAt 降序），点击行打开查看弹窗 */}
         {list.length === 0 ? (
-          <Card className="flex-1 p-6">
+          <Card className="min-w-0 flex-1 p-6">
             <EmptyState
               icon="description"
-              title={notes.length === 0 ? '还没有笔记' : '没有符合条件的笔记'}
+              title={
+                favorites && favoriteCount === 0
+                  ? '暂无收藏笔记'
+                  : notes.length === 0
+                    ? '还没有笔记'
+                    : '没有符合条件的笔记'
+              }
               description={
-                notes.length === 0
-                  ? '点击右上角「新建笔记」开始记录'
-                  : '调整关键字、文件夹或标签筛选条件'
+                favorites && favoriteCount === 0
+                  ? '在全部笔记中点击星标收藏'
+                  : notes.length === 0
+                    ? '点击右上角「新建笔记」开始记录'
+                    : '调整关键字、文件夹或标签筛选条件'
               }
             />
           </Card>
         ) : (
-          <Card className="flex-1 divide-y divide-outline-variant/30 px-5 py-1">
+          <Card className="min-w-0 flex-1 divide-y divide-outline-variant/30 px-4 py-1 md:px-5">
             <div className="flex items-center justify-between py-2 text-[0.8571rem] text-outline">
               <span>
                 当前范围：
@@ -313,6 +340,7 @@ export default function NotesPage() {
                 <span className="min-w-0 flex-1 truncate text-[1rem] font-medium group-hover:text-primary">
                   {n.title}
                 </span>
+                <NoteFavoriteButton id={n.id} title={n.title} favorite={isFavoriteNote(n.tags)} />
                 {/* 属性区固定靠行尾：tag / 关联 / 文件夹 / 时间，不随 hover 变化 */}
                 <span className="flex shrink-0 items-center gap-1.5 overflow-hidden">
                   {n.tags.slice(0, 3).map((t) => (
@@ -403,6 +431,47 @@ export default function NotesPage() {
         />
       )}
     </div>
+  )
+}
+
+function NoteFavoriteButton({
+  id,
+  title,
+  favorite,
+}: {
+  id: string
+  title: string
+  favorite: boolean
+}) {
+  const toast = useToast()
+  const [saving, setSaving] = useState(false)
+
+  async function toggle() {
+    setSaving(true)
+    try {
+      await setNoteFavorite(id, !favorite)
+    } catch (error) {
+      toast.error(`收藏更新失败：${String(error)}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={`收藏笔记 ${title}`}
+      aria-pressed={favorite}
+      title={favorite ? '取消收藏' : '收藏笔记'}
+      disabled={saving}
+      onClick={(event) => {
+        event.stopPropagation()
+        void toggle()
+      }}
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-surface-hover-high focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50 ${favorite ? 'text-primary' : 'text-outline'}`}
+    >
+      <Icon name="star" size={18} fill={favorite} />
+    </button>
   )
 }
 
@@ -653,7 +722,9 @@ function TreeNode({
       )}
       <span className="shrink-0 text-[0.7857rem] text-outline group-hover:hidden">{count}</span>
       {actions && (
-        <span className="hidden shrink-0 text-[0.7857rem] text-outline group-hover:hidden">{count}</span>
+        <span className="hidden shrink-0 text-[0.7857rem] text-outline group-hover:hidden">
+          {count}
+        </span>
       )}
     </div>
   )

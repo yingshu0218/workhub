@@ -14,7 +14,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
-import { crm_createCustomer, crm_addRelation } from '../executor'
+import { crm_createCustomer, crm_addRelation, link_link, link_unlink } from '../executor'
+import { saveCustomer } from '@/repositories'
 import { syncEngine } from '@/sync/engine'
 
 beforeEach(async () => {
@@ -95,5 +96,37 @@ describe('客户关系写入：单一来源 + 双向 + 幂等 + 入队', () => {
     const a = await mkCustomer('自环')
     const r = await crm_addRelation({ customerId: a, targetId: a, label: '转介绍人' })
     expect(r.ok).toBe(false)
+  })
+
+  it('通用建联、CRM 旧名和表单保留同一条边及来源，解绑后显式复活', async () => {
+    const a = await mkCustomer('关系证据甲')
+    const b = await mkCustomer('关系证据乙')
+    const args = { fromType: 'customer', fromId: a, toType: 'customer', toId: b, kind: 'relation', label: '合作', category: 'project' }
+    const created = await link_link(args)
+    expect(created.ok, created.error).toBe(true)
+    const id = String(created.data?.linkId)
+    const meta = { label: '合作', category: 'project' as const, sourceActivityId: 'event-2', sourceActivityIds: ['event-1', 'event-2'], sourceKind: 'explicit' as const }
+    await db.links.update(id, { meta })
+    const original = await db.links.get(id)
+    await db.syncQueue.clear()
+
+    const reverse = { ...args, fromId: b, toId: a }
+    expect((await link_link(reverse)).data?.linkId).toBe(id)
+    expect((await crm_addRelation({ customerId: b, targetId: a, label: args.label, category: args.category })).data)
+      .toEqual({ relationId: id, deduped: true })
+    await saveCustomer((await db.customers.get(a))!, [{ targetId: b, label: args.label, category: 'project' }])
+    expect(await db.links.get(id)).toEqual(original)
+    expect(await db.links.count()).toBe(1)
+    expect(await db.syncQueue.where('table').equals('links').count()).toBe(0)
+
+    expect((await link_unlink(args)).ok).toBe(true)
+    expect((await db.links.get(id))?.deleted).toBe(1)
+    expect((await link_link(reverse)).data?.linkId).toBe(id)
+    expect(await db.links.get(id)).toMatchObject({ deleted: 0, rev: original!.rev + 2, meta, restoredAt: expect.any(Number) })
+
+    // 构造历史脏边，重复声明仍须验证两端。
+    await db.customers.update(b, { deleted: 1 })
+    expect((await link_link(args)).error).toMatch(/端点不存在/)
+    expect((await crm_addRelation({ customerId: a, targetId: b, label: args.label, category: args.category })).ok).toBe(false)
   })
 })

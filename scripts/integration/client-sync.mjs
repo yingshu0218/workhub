@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {mkdtempSync,cpSync,openSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
 import {randomBytes,createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 const root=resolve(process.env.WORKHUB_ROOT || '.'),bin=process.env.PB_BIN,port=Number(process.env.PB_TEST_PORT||9644),base='http://127.0.0.1:'+port;
-const temp=mkdtempSync('/tmp/workhub-client-sync-'),data=join(temp,'data'),hooks=join(temp,'hooks');cpSync(join(root,'pb_setup/pb_hooks'),hooks,{recursive:true});
+const temp=mkdtempSync(join(process.env.WORKHUB_TEST_TMP || tmpdir(),'workhub-client-sync-')),data=join(temp,'data'),hooks=join(temp,'hooks');cpSync(join(root,'pb_setup/pb_hooks'),hooks,{recursive:true});
 const password=randomBytes(24).toString('hex'),email='root-sync-audit@example.test',passed=[],failed=[];let pb,owner='',superToken='',generation='',counter=0;
 const sha=s=>createHash('sha256').update(s).digest('hex');
 async function api(path,body,auth=owner,method=body===undefined?'GET':'POST',headers={}){const r=await fetch(base+path,{method,headers:{Authorization:auth,'Content-Type':'application/json',...headers},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()};}

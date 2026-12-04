@@ -15,7 +15,7 @@
 
 ## 副作用
 
-只读。返回基本档案 + intimacy 摘要 + relationCount（不含 relations 全量与附件）。
+只读。返回基础档案、标签和关系数量。
 
 ## 事件
 

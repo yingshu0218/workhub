@@ -4,9 +4,7 @@
  * 背景：Issue #140 v11 把 `transactions` 的关联字段单值 → 数组
  * （`customerId/todoId/projectId` → `customerIds/todoIds/projectIds`），
  * 并在 db.ts v11 明确**删掉了这几条索引**、约定改内存过滤。
- * 但两处查询漏改，仍写 `where('customerId')`：
- *   ① `crm/timeline.ts` useCustomerTimeline —— 客户详情页时间轴；
- *   ② `crm/hooks.ts` useCustomerScoreInput —— 健康分算法入参。
+ * 旧版详情中有查询仍在用 `where('customerId')`。
  * Dexie 对不存在索引的 where 会抛 `SchemaError: KeyPath customerId on object store
  * transactions is not indexed`，被 useQuery 吞掉后页面渲染崩溃（用户看到「模块出错了」）。
  *
@@ -91,7 +89,7 @@ describe('B. 行为冒烟：link 索引口径能取到关联流水（不再抛 S
     await Promise.all(db.tables.map((t) => t.clear()))
   })
 
-  /** 与 useCustomerTimeline / useCustomerTransactions 同源的 link 反查口径 */
+  /** 通过 link 端点索引反查，覆盖多联系人关联的历史数据。 */
   async function txnIdsOfCustomer(customerId: string): Promise<string[]> {
     const ls = await db.links
       .where('[toType+toId]')

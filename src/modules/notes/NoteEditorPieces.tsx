@@ -4,9 +4,7 @@ import { Icon } from '@/design-system/Icon'
 import type { Customer, Ledger, NoteMention, Project, Todo } from '@/db/types'
 import { todoStatusLabel } from '@/modules/todo/domain'
 import { todoPriorityFullLabel } from '@/modules/todo/priority'
-import { resolveHealthScoreDisplay } from '@/modules/crm/healthScore'
-import type { useIntimacyConfig } from '@/modules/crm/intimacy'
-import { resolveIntimacyLevel } from '@/modules/crm/intimacy'
+import { useContactHeatFor } from '@/modules/crm/contactHeat'
 import type { NoteAutosaveState } from './noteAutosave'
 
 /** 保存态（主文件与 SaveBadge 共用；定义在此 = 单一事实源，主文件反向导入） */
@@ -22,8 +20,7 @@ export type MentionType = NoteMention['type']
  * `PreviewSwitch` · `MentionHighlight` · `MentionEntitySummary` · `CardRow` · `EntityMissing` · `SaveBadge`。
  *
  * ⚠️ **刻意不合并到 `design-system/EntityHoverCard`**（虽然二者都在渲染「实体摘要卡」）：
- * - `EntityHoverCard` 是 Issue #140 抽出的**新版**（hover 触发 + portal + 跳转详情 + 走
- *   `resolveHealthScoreDisplay` 收口）；
+ * - `EntityHoverCard` 通过悬停触发，提供详情跳转。
  * - 本文件的 `MentionEntitySummary` 是 Issue #50 的**原版**（**点击触发**、NoteEditor 内的
  *   `hoverCard` state 驱动）。
  * 两者**交互模型不同**（hover vs 点击）—— 合并必然改动其中一方的交互，属**回归风险**。
@@ -80,8 +77,6 @@ export function MentionEntitySummary({
   todos,
   ledgers,
   projects,
-  intimacyCfg,
-  scoreRows,
 }: {
   type: MentionType
   eid: string
@@ -89,20 +84,16 @@ export function MentionEntitySummary({
   todos: Todo[]
   ledgers: Ledger[]
   projects: Project[]
-  intimacyCfg: ReturnType<typeof useIntimacyConfig>
-  /** 未手动设置档位的客户的算法入参（批次查询结果，Issue #108 健康分兜底） */
-  scoreRows: Record<string, Parameters<typeof resolveIntimacyLevel>[2]>
 }) {
+  const heat = useContactHeatFor(type === 'customer' ? eid : undefined)
   if (type === 'customer') {
     const c = customers.find((x) => x.id === eid)
     if (!c) return <EntityMissing name="客户" />
-    // 健康分口径与详情/列表统一：未手动设置时由算法推断并用括号标注（Issue #108）
-    const health = resolveHealthScoreDisplay(c, intimacyCfg, scoreRows[c.id] ?? null)
     return (
       <>
         <CardRow label="公司" value={c.company || '—'} />
         <CardRow label="职位" value={c.title || '—'} />
-        <CardRow label="健康分" value={health.label} />
+        {heat ? <CardRow label="热度" value={`${heat.eventCount} 条事件 · ${heat.tagCount} 枚标签`} /> : null}
       </>
     )
   }

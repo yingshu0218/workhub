@@ -58,16 +58,22 @@ npm run agent:setup -- --url wss://<站点>/relay --credential-id <credentialId>
 
 ### 旧版共享浏览器桥
 
-「旧版 AI 浏览器桥（共享凭据兼容）」仅保留给现有浏览器桥客户端。它的共享凭据不能按 Agent 单独撤销，不能作为新设备主路径。旧的 `/relay/pair`、`/relay/pair/new` 接口只承担兼容语义；新的后台命名配对使用 `/relay/agent/pair/redeem`，不会回退到共享 token 或 owner 会话。
+旧共享浏览器桥仅兼容已配置的客户端。新设备从「设置 → Agent 接入」进行命名配对，经 `/relay/agent/pair/redeem` 取得可单独撤销的凭据。旧 `/relay/pair`、`/relay/pair/new` 接口仍供共享凭据过渡使用。
 
 ### 工具发现与执行权限
 
 独立接入每次刷新 `tools/list` 都会核验本次凭据，并按能力和部署域筛选。只有 `todo:read` 时可见 `query_tasks`、`search_activities`、`get_record`、`query_graph`、`resolveEntity`，调用时仍须使用该凭据获准的记录类型和范围。有可确认写入时清单才包含 `confirm_preview`。`docs/skills/` 提供完整离线目录。遇到 `FORBIDDEN` 时由拥有者在「设置 → Agent 接入」核对授权。
 
+部署全开时，现行全域独立凭据可见 48 项（含 `confirm_preview`），加上历史 `habit:read` 可见 49 项。仅授予待办读取时可见 5 项。
+
 旧提交名 `commit_capture`、`commit_amend`、`commit_undo`、`commit_merge`、`commit_delete`、`commit_purge` 均迁移到 `commit_operation`。升级前的待确认计划可以原参数和请求上下文重取同一预览，获取新的提交提示。按 `preview_*` 返回的实际风险说明影响，取得用户确认后，原样转交 `confirmHint.args` 取票。提交结果未知时，沿用原客户端、`requestId`、`generation` 和 `previewId` 重试 `commit_operation`，只核对已提交回执。
 
 旧 `listTodos` 迁移到 `query_tasks`。原调用省略 `status` 时，可传 `status:"all"` 覆盖各状态，并用 `limit:50` 沿用原页长。原 `priority`、`customerId`、`projectId` 仍可使用。可传 `undatedLast:true` 将无截止日期的待办排在最后。旧 `get_activity` 迁移到 `get_record`，加 `table:"activities"` 后保留原活动 ID、字段与来源读法。升级后刷新清单，活动关联和历史从返回的查询指引继续。
 独立 Agent 当前不能执行兼容工具 `searchEntities`（即使参数带 `types` 也会拒绝）。按数据域改用 `resolve_contacts`、`resolve_topics`、`query_tasks`、`search_activities`、`query_finance` 或 `listNotes` 等具名查询。习惯工具只读历史数据；读取 `listHabits` 需要已有 `habit:read`，当前配对界面不再提供该能力，习惯写入/打卡已退役。
+
+读取基本档案与 `relationCount` 时用 `getCustomer`，需要 `crm:read` 和 `link:read`。读取联系人、近期活动、承诺和收支摘要时用 `get_contact_context`，联系人部分需要 `crm:read`，其余部分按各域权限返回。网页联系人时间线和应用热力图使用拥有者查询。
+
+独立接入的新建关系工具为 `link_link`。`fromType` 和 `toType` 均用 `customer`，以原 `customerId` 和 `targetId` 分别填 `fromId` 和 `toId`，`kind` 用 `relation`，沿用原 `label` 和 `category`。这条路径需要联系人读取和关联读写能力。重复声明已有关系保留原版本及来源。旧 `crm_addRelation` 仍接受已有调用并遵守原 CRM 部署开关。查询旧回执沿用原工具名、入参、请求号和世代。若旧预览会覆盖关联记录，服务端返回 `RELATION_PREVIEW_CONFLICT`，请撤回该计划后用新请求重新预览。
 
 服务端目录和生成快照用 `annotations.readOnlyHint` 标记只读工具。预览会保存待确认计划，确认会签票，因此这两类工具的标注为 `false`。
 

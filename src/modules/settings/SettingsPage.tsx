@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Card, PageHeader, inputCls } from '@/design-system/ui'
-import { endpointBase, setEndpoint } from '@/platform/endpoint'
+import { connectionEpoch, endpointBase, setEndpoint } from '@/platform/endpoint'
 import { isTauri } from '@/platform/env'
 import { clearAuthSession, getAuthIdentity } from '@/shared/authToken'
 import { suspendClientSession, clientSession } from '@/storage/clientSession'
@@ -14,7 +14,7 @@ import { oldDraftGroups, reviewDraftCopy } from '@/storage/clientDrafts'
 import { exportBusinessCopy } from '@/storage/clientExport'
 import { queryPersonal } from '@/domain/personal'
 import AgentAccessPanel from './AgentAccessPanel'
-import PreferencesPanel from './PreferencesPanel'
+import PreferencesPanel, { TypographyPreferences } from './PreferencesPanel'
 import { AboutTab } from './AboutTab'
 import { Icon } from '@/design-system/Icon'
 const TABS = [
@@ -22,6 +22,7 @@ const TABS = [
   ['agent', 'Agent 接入', 'smart_toy'],
   ['data', '数据与备份', 'settings_backup_restore'],
   ['appearance', '外观与偏好', 'palette'],
+  ['typography', '字体与排版', 'text_fields'],
   ['about', '关于', 'info'],
 ]
 function Account() {
@@ -103,14 +104,17 @@ function Data() {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   async function exportCache(legacy = false) {
+    const epoch = connectionEpoch()
+    const session = clientSession()
+    const source = legacy ? new NexusDB('nexus-workspace') : db
     setBusy(true)
     try {
-      const source = legacy ? new NexusDB('nexus-workspace') : db
       const tables: Record<string, unknown> = {}
-      for (const table of [...SYNC_TABLES, ...(legacy ? ['syncQueue'] : [])])
+      // 专注历史一直只在本机，加入核对副本仍可沿各自的缓存来源取回旧记录。
+      for (const table of [...SYNC_TABLES, 'focusSessions', ...(legacy ? ['syncQueue'] : [])])
         tables[table] = await source.table(table).toArray()
+      if (epoch !== connectionEpoch()) throw new Error('账号或缓存已切换，请重新导出')
       const drafts: Record<string, unknown> = {}
-      const session = clientSession()
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i)!
         if (
@@ -134,13 +138,13 @@ function Data() {
           null,
           2,
         ),
-        (legacy ? '旧客户端待核对' : '当前缓存副本') + '.json',
         'application/json',
+        (legacy ? '旧客户端待核对' : '当前缓存副本') + '.json',
       )
-      if (legacy) source.close()
     } catch (e) {
       setError(String(e))
     } finally {
+      if (legacy) source.close()
       setBusy(false)
     }
   }
@@ -271,6 +275,8 @@ export default function SettingsPage() {
         <Data />
       ) : tab === 'appearance' ? (
         <PreferencesPanel />
+      ) : tab === 'typography' ? (
+        <TypographyPreferences />
       ) : (
         <AboutTab />
       )}

@@ -8,6 +8,7 @@ import { scopedClientKey } from '@/storage/clientSession'
 import { downloadText } from '@/shared/download'
 import RemovalPanel from './RemovalPanel'
 import MutationPanel from './MutationPanel'
+import { operationEffectLabel, operationKindLabel } from './operationLabels'
 
 function PagedReferences({
   queryName,
@@ -29,30 +30,35 @@ function PagedReferences({
         <>
           {query.error ? <p role="alert">{query.error}</p> : null}
           <ul className="space-y-2">
-            {query.data?.items.map((item, i) => (
-              <li key={String(item.id || item.operationId || i)}>
-                {item.path ? (
-                  <Link className="text-primary" to={String(item.path)}>
-                    {String(
-                      item.title ||
-                        item.name ||
-                        item.summary ||
-                        item.action ||
-                        item.table ||
-                        '操作',
-                    )}
-                  </Link>
-                ) : (
-                  String(item.table || '关联')
-                )}
-                {item.occurredAt ? ' · ' + formatFactTime(item.occurredAt) : ''}
-                {item.beforeRev !== undefined
-                  ? ' · 版本 ' + String(item.beforeRev) + ' → ' + String(item.afterRev)
-                  : ''}
-                {item.redacted ? ' · 内容已清理' : ''}
-              </li>
-            ))}
+            {query.data?.items.map((item, i) => {
+              const label = item.redacted
+                ? '内容已清理'
+                : item.action
+                  ? operationEffectLabel(item.action, item.table)
+                  : String(item.title || item.name || item.summary || item.table || '关联')
+              const text =
+                item.action && item.title && !item.redacted ? `${label} · ${item.title}` : label
+              const targetRemoved =
+                queryName === 'get_operation' &&
+                (item.action === 'purge' || item.action === 'delete')
+              return (
+                <li key={String(item.id || item.operationId || i)} className="break-words">
+                  {item.path && !item.redacted && !targetRemoved ? (
+                    <Link className="text-primary" to={String(item.path)}>
+                      {text}
+                    </Link>
+                  ) : (
+                    text
+                  )}
+                  {item.occurredAt ? ' · ' + formatFactTime(item.occurredAt) : ''}
+                  {item.beforeRev !== undefined
+                    ? ' · 版本 ' + String(item.beforeRev) + ' → ' + String(item.afterRev)
+                    : ''}
+                </li>
+              )
+            })}
           </ul>
+          {query.data && !query.data.items.length && <p className="text-outline">暂无变更明细</p>}
           {query.data?.nextCursor ? (
             <Button disabled={query.loading} onClick={() => void query.more()}>
               继续读取{title}
@@ -92,8 +98,8 @@ function Content({
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <div className="flex justify-between">
-        <Link className="text-primary" to="/timeline">
-          返回时间线
+        <Link className="text-primary" to={operation ? '/operations' : '/timeline'}>
+          {operation ? '返回操作日志' : '返回时间线'}
         </Link>
         <Button variant="ghost" onClick={query.reload}>
           刷新
@@ -229,7 +235,7 @@ function Details({
     <>
       <Card className="space-y-4 p-5 md:p-7">
         <h1 className="break-words text-[1.5714rem] font-bold">
-          {operation ? '操作记录' : String(row.title || '事件')}
+          {operation ? operationKindLabel(row.kind) : String(row.title || '事件')}
         </h1>
         {error ? <p role="alert">{error}</p> : null}
         {operation ? (
@@ -237,6 +243,7 @@ function Details({
             <p>
               {row.status === 'expired' ? '已过期' : statusLabel(row.status)} ·{' '}
               {String(row.initiator || '原发起端')}
+              {!!row.committedAt && ' · ' + formatFactTime(row.committedAt)}
             </p>
             {row.status === 'awaiting_confirmation' ? (
               <>

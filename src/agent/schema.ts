@@ -251,7 +251,7 @@ export const createLedgerSchema = z.object({
   isDefault: z.boolean().default(false),
 })
 
-/** crm_addRelation —— 双向落两侧（v0.2 裁决），不做单向弱引用 */
+/** 旧 CRM 建联入参，沿用原参数与回执契约。 */
 export const addRelationSchema = z.object({
   /** 关系持有方（A 侧） */
   customerId: z.string().min(1),
@@ -325,16 +325,14 @@ export const deleteTodoSchema = z.object({
   todoId: z.string().min(1, 'todoId 必须由 resolveEntity 消解产出'),
 })
 
-/** crm_updateCustomer —— 编辑客户档案（relations 走 crm_addRelation，不在此内联） */
+/** crm_updateCustomer —— 编辑客户档案，关系由独立建联工具维护。 */
 export const updateCustomerSchema = z
-  .object({
+  .strictObject({
     customerId: z.string().min(1, 'customerId 必须由 resolveEntity 消解产出'),
     name: z.string().trim().min(1).optional(),
     company: z.string().optional(),
     title: z.string().optional(),
     decisionLevel: z.enum(['决策人', '影响者', '使用者', '把关人']).optional(),
-    /** 关系档位（Issue #108 健康分单一来源）；显式 null = 清除手动档位、交算法兜底 */
-    intimacyLevel: z.enum(['T1', 'T2', 'T3', 'T4', 'T5', 'I6', 'I7']).nullable().optional(),
     tags: z.array(z.string()).optional(),
     phone: z.string().optional(),
     wechat: z.string().optional(),

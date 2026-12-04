@@ -121,7 +121,7 @@ describe('EntityLinkField 悬浮摘要卡', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
-  it('卡片内展示实体摘要字段（客户：公司 / 职位 / 健康分）', async () => {
+  it('卡片内展示实体摘要字段（客户：公司 / 职位 / 热度）', async () => {
     await seedCustomer('c1', '张三')
     // 真定时器：本用例断言的是「摘要内容」，需要让 Dexie liveQuery 的异步读完成；
     // 若与其他用例一样上 fake timers，IndexedDB 的微/宏任务会被一起冻住、卡片停在初始空态
@@ -131,7 +131,7 @@ describe('EntityLinkField 悬浮摘要卡', () => {
     // 真定时器：等 hover 延时 + Dexie 异步读完成（findBy* 自带轮询等待）
     expect(await screen.findByText('公司', undefined, { timeout: 2000 })).toBeTruthy()
     expect(screen.getByText('职位')).toBeTruthy()
-    expect(screen.getByText('健康分')).toBeTruthy()
+    expect(await screen.findByText('0 条事件 · 0 枚标签')).toBeTruthy()
     expect(screen.getByText('采购总监')).toBeTruthy()
   })
 

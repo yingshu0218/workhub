@@ -30,6 +30,8 @@ export interface PocketBaseAdapterOptions {
   agentKey?: string
   /** Relay 为当前已验证 Agent 提供的能力；仅用于构造 note:read 的文件夹成员有界查询。 */
   agentCapabilities?: string[]
+  /** 关系写计划按已知 link ID 读取墓碑和版本，保留原读取权限。 */
+  readLinkTombstones?: boolean
   /** 执行器部署白名单只进一步收窄写能力，不赋予凭据新能力。 */
   writeDomains?: Record<string, boolean>
 }
@@ -113,7 +115,8 @@ export function createPocketBaseAdapter(opts: PocketBaseAdapterOptions): Storage
    * 不分页拼成镜像。Relay 公网入口会拒绝外部直传 Agent key，此路由只供本机执行器使用。
    */
   async function scopedAgentRows(table: TableName, id?: string): Promise<Record<string, unknown>[]> {
-    const where: Record<string, string | number> = { deleted: 0 }
+    const where: Record<string, string | number> = table === 'links' && id !== undefined && opts.readLinkTombstones
+      ? {} : { deleted: 0 }
     // listNotes 通过 v16 member links 取目录名；note:read 只获这些 note→noteFolders 关系，
     // 不需要 link:read，也不会让同一凭据枚举客户、财务或其它 link。
     if (table === 'links' && opts.agentCapabilities?.includes('note:read') &&

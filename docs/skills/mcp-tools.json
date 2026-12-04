@@ -367,7 +367,7 @@
     },
     {
       "name": "crm_addRelation",
-      "description": "维护客户关系（canonical relation link）。按预览返回的 confirmHint.args 取票后以原参数重试。",
+      "description": "旧 CRM 建联兼容入口，独立 Agent 新建关系请用 link_link。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -795,7 +795,7 @@
     },
     {
       "name": "crm_updateCustomer",
-      "description": "编辑客户档案（姓名/公司/职位/健康分档位/联系方式）。按预览返回的 confirmHint.args 取票后以原参数重试。",
+      "description": "编辑客户档案（姓名、公司、职位、标签与联系方式）。按预览返回的 confirmHint.args 取票后以原参数重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -818,18 +818,6 @@
               "影响者",
               "使用者",
               "把关人"
-            ]
-          },
-          "intimacyLevel": {
-            "type": "string",
-            "enum": [
-              "T1",
-              "T2",
-              "T3",
-              "T4",
-              "T5",
-              "I6",
-              "I7"
             ]
           },
           "tags": {
@@ -2228,7 +2216,7 @@
     },
     {
       "name": "listTransactions",
-      "description": "按条件列流水（金额/日期/状态/客户/账本）",
+      "description": "按日期、状态、类型、客户或账本列流水",
       "inputSchema": {
         "type": "object",
         "properties": {

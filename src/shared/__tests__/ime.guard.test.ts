@@ -69,8 +69,8 @@ describe('② 守卫已收口：源码里不应再有内联的组合态判据', 
     expect(offenders).toEqual([])
   })
 
-  it('至少 5 个调用点接上了守卫（快捷键/命令面板/笔记提及×2/项目进展/客户小结）', () => {
-    const hits = files.filter((f) => readFileSync(f, 'utf8').includes('isImeComposing'))
-    expect(hits.length).toBeGreaterThanOrEqual(5)
+  it('快捷键、命令面板、笔记编辑和项目进展继续接入守卫', () => {
+    const active = ['shared/shortcuts.ts', 'app/CommandPalette.tsx', 'modules/notes/NoteEditorPage.tsx', 'modules/projects/ProjectDetailPage.tsx']
+    for (const file of active) expect(readFileSync(join(SRC, file), 'utf8')).toMatch(/\bisImeComposing\(/)
   })
 })

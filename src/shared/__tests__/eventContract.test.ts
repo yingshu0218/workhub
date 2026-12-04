@@ -18,6 +18,7 @@ import { EVENT_DECLARATIONS, toolEventsMap, isSunk } from '@/shared/eventContrac
 import { TOOL_EVENTS, SUNK_EVENTS, agentLayerEvents } from '@/agent/schema'
 import { eventBus, setEventForwarder, APP_EVENT_NAMES } from '@/shared/eventBus'
 import { emitDeclared } from '@/agent/executor'
+import { DEFAULT_SETTINGS } from '@/db/types'
 
 beforeEach(() => {
   setEventForwarder(null as unknown as never)
@@ -57,10 +58,7 @@ describe('契约派生不漂移', () => {
     const appKeys = [
       'transaction:created',
       'customer:contacted',
-      'focus:completed',
-      'quicknote:convert',
       'settings:changed',
-      'moduleConfig:changed',
     ]
     expect([...APP_EVENT_NAMES].sort()).toEqual(appKeys.sort())
   })
@@ -76,7 +74,7 @@ describe('emitDeclared 载荷契约校验（T3 增强）', () => {
   })
 
   it('⑤ 本地事件不经 emitDeclared（local 无 tool 绑定，不进 TOOL_EVENTS）', () => {
-    expect(TOOL_EVENTS['focus:completed']).toBeUndefined()
+    expect(TOOL_EVENTS['settings:changed']).toBeUndefined()
   })
 })
 
@@ -95,8 +93,8 @@ describe('信封：转发器收到 emit 时刻（occurredAt 语义修正）', ()
   it('⑦ 本地事件同样过转发器（服务端不区分——注入与否由宿主决定）', () => {
     const events: string[] = []
     setEventForwarder((event) => events.push(String(event)))
-    eventBus.emit('focus:completed', { minutes: 25 })
+    eventBus.emit('settings:changed', { settings: DEFAULT_SETTINGS })
     eventBus.emit('transaction:created', { transactionId: 't1' })
-    expect(events).toEqual(['focus:completed', 'transaction:created'])
+    expect(events).toEqual(['settings:changed', 'transaction:created'])
   })
 })

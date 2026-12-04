@@ -6,7 +6,8 @@ import { db } from '@/db/db'
 import { useCollection, useQuery } from '@/queries/hooks'
 import { isImeComposing } from '@/shared/ime'
 import { inputCls } from '@/design-system/ui'
-import { filterBlacklisted, useIntimacyConfig } from '@/modules/crm/intimacy'
+import { filterBlacklisted } from '@/modules/crm/blacklist'
+import { useContactBlacklistSettings } from '@/modules/crm/blacklistHooks'
 import type { Customer } from '@/db/types'
 import type { Note } from '@/db/types'
 import { recordPath } from '@/shared/records'
@@ -73,9 +74,9 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   const tasks = usePersonalQuery('query_tasks', { q: query, limit: 8 }, !!query.trim() && online),
     finance = usePersonalQuery('query_finance', { q: query, limit: 8 }, !!query.trim() && online)
   const notes = useCollection<Note>('notes', ['id', 'title', 'tags'])
-  const intimacy = useIntimacyConfig(),
+  const blacklist = useContactBlacklistSettings(),
     people = useCollection<Customer>('customers', ['id', 'intimacy'])
-  const visible = filterBlacklisted(people, intimacy, 'hideInSearch'),
+  const visible = filterBlacklisted(people, blacklist, 'hideInSearch'),
     hidden = new Set(people.filter((c) => !visible.some((v) => v.id === c.id)).map((c) => c.id))
   const results: Value[] = [
     ...local.filter((r) => !hidden.has(String(r.id))),

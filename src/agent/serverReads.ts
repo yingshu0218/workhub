@@ -7,34 +7,13 @@ import { agentToolVisibility, legacyReadDomain, type AgentToolPrincipal } from '
 import { stagePlan, requestId as newRequestId } from '@/storage/commandPlan'
 import type { StorageAdapter } from '@/storage/types'
 import { eventBus, setEventInterceptor, type AppEvent } from '@/shared/eventBus'
-import { z } from 'zod'
 import { createPocketBaseAdapter } from '@/storage/pocketbase'
 import { setStorageAdapter } from '@/storage'
-import { dispatchAgentTool, AGENT_TOOLS } from './executor'
+import { dispatchAgentTool, AGENT_TOOLS, LEGACY_READ_TOOLS, type AgentOpResult } from './executor'
 import { TOOL_DOMAIN, resolveEntitySchema } from './schema'
 import { toolCatalog } from './skillSource'
 import { needsPreview, previewEnvelope } from './confirmFlow'
-import { resolveEntity, type ResolveResult } from './resolver'
-import {
-  listTransactions,
-  getCustomer,
-  listLedgers,
-  listHabits,
-  listLinks,
-  listProjects,
-  listNotes,
-  listNoteFolders,
-  searchEntities,
-  listTransactionsSchema,
-  getCustomerSchema,
-  listLedgersSchema,
-  listHabitsSchema,
-  listProjectsSchema,
-  listNotesSchema,
-  listNoteFoldersSchema,
-  listLinksSchema,
-  searchEntitiesSchema,
-} from './reads'
+import { listTransactionsSchema } from './reads'
 
 /**
  * 服务端执行器（agentOps 服务端化，方案 docs/agentOps服务端化方案.md）
@@ -53,81 +32,20 @@ import {
  * **默认全关**，方案 §7.5 拍板）；与浏览器白名单相互独立（两把闸门各管各的执行体）。
  */
 
-/** 执行结果信封（与 executor.AgentOpResult 同形状；独立声明避免 import 执行器顶层链） */
-export interface ServerOpResult {
-  ok: boolean
-  data?: Record<string, unknown>
-  error?: string
-}
-
-type ServerTool = { schema: z.ZodTypeAny; run: (input: unknown) => Promise<ServerOpResult> }
-
-/** 与 executor.wrapRead 同构：schema 校验 → items/count/truncated 信封 */
-async function wrapRead<S extends z.ZodTypeAny>(
-  schema: S,
-  fn: (input: z.output<S>) => Promise<{ items: unknown[]; count: number; truncated: boolean }>,
-  input: unknown,
-): Promise<ServerOpResult> {
-  const parsed = schema.safeParse(input ?? {})
-  if (!parsed.success) {
-    const msgs = parsed.error.issues.map((i) => i.message || `${i.path.join('.')}: 校验失败`)
-    return { ok: false, error: msgs.join('；') }
-  }
-  const r = await fn(parsed.data)
-  return { ok: true, data: { items: r.items, count: r.count, truncated: r.truncated } }
-}
-
-/** resolveEntity 的信封包装（与 executor.agent_resolveEntity 同构） */
-async function agent_resolveEntity(input: unknown): Promise<ServerOpResult> {
-  const parsed = resolveEntitySchema.safeParse(input)
-  if (!parsed.success) {
-    const msgs = parsed.error.issues.map((i) => i.message || `${i.path.join('.')}: 校验失败`)
-    return { ok: false, error: msgs.join('；') }
-  }
-  const r: ResolveResult = await resolveEntity(parsed.data.query, parsed.data.type)
-  return { ok: true, data: { ...r } as unknown as Record<string, unknown> }
-}
-
-/** 服务端读工具注册表（与 executor 读路径同源；写工具经 dispatchAgentTool 走 executor） */
-export const SERVER_READ_TOOLS = {
-  'resolveEntity': { schema: resolveEntitySchema, run: agent_resolveEntity },
-  'searchEntities': { schema: searchEntitiesSchema, run: (i: unknown) => wrapRead(searchEntitiesSchema, searchEntities, i) },
-  'getCustomer': { schema: getCustomerSchema, run: (i: unknown) => wrapRead(getCustomerSchema, getCustomer, i) },
-  'listTransactions': { schema: listTransactionsSchema, run: (i: unknown) => wrapRead(listTransactionsSchema, listTransactions, i) },
-  'listLedgers': { schema: listLedgersSchema, run: (i: unknown) => wrapRead(listLedgersSchema, listLedgers, i) },
-  'listHabits': { schema: listHabitsSchema, run: (i: unknown) => wrapRead(listHabitsSchema, listHabits, i) },
-  'listProjects': { schema: listProjectsSchema, run: (i: unknown) => wrapRead(listProjectsSchema, listProjects, i) },
-  'listNotes': { schema: listNotesSchema, run: (i: unknown) => wrapRead(listNotesSchema, listNotes, i) },
-  'listNoteFolders': { schema: listNoteFoldersSchema, run: (i: unknown) => wrapRead(listNoteFoldersSchema, listNoteFolders, i) },
-  'listLinks': { schema: listLinksSchema, run: (i: unknown) => wrapRead(listLinksSchema, listLinks, i) },
-} as const
-
-export type ServerReadToolName = keyof typeof SERVER_READ_TOOLS
-
 /** 同一份静态定义供生成器和服务器使用，每次发现只计算本凭据可见项。 */
 export function serverToolsList(domains: Record<string, boolean> = {}, principal?: AgentToolPrincipal) {
   const visible = principal?.agentKey ? agentToolVisibility(principal, domains) : undefined
   return toolCatalog().filter(tool => domains[tool.domain] === true && (!visible || visible(tool.name, tool.domain)))
 }
 
-/** 是否服务端读工具（旧导出保留：测试与文档引用；路由判定已统一到 initServerExecutor.handles） */
-export function handlesServerTool(name: string): boolean {
-  return Object.hasOwn(SERVER_READ_TOOLS, name)
-}
-
-/** 服务端执行一个读工具（输入不合法返回可操作错误而非抛出） */
-export async function dispatchServerReadTool(name: string, input: unknown): Promise<ServerOpResult> {
-  const tool = (SERVER_READ_TOOLS as unknown as Record<string, ServerTool | undefined>)[name]
-  if (!Object.hasOwn(SERVER_READ_TOOLS, name) || !tool) {
-    return {
-      ok: false,
-      error: `未知工具：${name}（服务端执行器只承载读工具，写工具请经浏览器桥）`,
-    }
+/** 服务端兼容读保留错误信封；执行与浏览器使用同一份注册。 */
+export async function dispatchServerReadTool(name: string, input: unknown): Promise<AgentOpResult> {
+  if (!Object.hasOwn(LEGACY_READ_TOOLS, name)) {
+    return { ok: false, error: `未知工具：${name}（服务端兼容读入口仅承载读工具）` }
   }
   try {
-    return await tool.run(input)
+    return await LEGACY_READ_TOOLS[name as keyof typeof LEGACY_READ_TOOLS].run(input)
   } catch (e) {
-    // 读链路的意外异常统一转信封（PB 不可达等）；relay 侧不再包一层
     return { ok: false, error: (e as Error).message }
   }
 }
@@ -160,13 +78,13 @@ export interface ServerToolCallMeta {
  * 由 `scripts/serve.mjs` 在 `WORKHUB_SERVER_EXECUTOR=1` 时调用；bundle 外不经任何 storage 路径。
  *
  * 工具路由（P3 起）：
- * - 读工具：本文件自承载（schema 校验 + 信封，行为与 executor 读路径一致）；
+ * - 读工具：领域查询用 PB；兼容读复用 executor 注册表；
  * - 写工具：经 executor.dispatchAgentTool（**同一份业务编排**），白名单域内才放行；
  * - 中/高风险写工具：无票先 preview（confirmFlow 共享闸门），带票（relay 已核销）才真正执行。
  */
 export function initServerExecutor(opts: ServerExecutorOptions): {
   listTools: (principal?: AgentToolPrincipal) => ReturnType<typeof serverToolsList>
-  callTool: (name: string, input: unknown, meta?: ServerToolCallMeta) => Promise<ServerOpResult>
+  callTool: (name: string, input: unknown, meta?: ServerToolCallMeta) => Promise<AgentOpResult>
   handles: (name: string) => boolean
   authenticate: (credential: {kind:'agent';token:string}|{kind:'shared-transition'}) => Promise<Record<string, unknown>>
 } {
@@ -243,8 +161,10 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
         input = clean
       }
       // 兼容写入需要一个请求内的适配器编排计划；共享过渡复用已建立的拥有者连接。
+      const readLinkTombstones = name === 'crm_addRelation' ||
+        (name === 'link_link' && (input as Record<string, unknown> | undefined)?.kind === 'relation')
       const legacyAdapter = () => meta?.agentKey
-        ? createPocketBaseAdapter({ ...agentPb, agentKey: meta.agentKey, agentCapabilities: meta.capabilities })
+        ? createPocketBaseAdapter({ ...agentPb, agentKey: meta.agentKey, agentCapabilities: meta.capabilities, readLinkTombstones })
         : pbAdapter
       if (isRetiredHabitTool(name)) {
         // 已提交回执是历史事实；退役不能让响应丢失的旧客户端误判为尚未执行。
@@ -254,7 +174,7 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
             const prior = await legacyAdapter().transport.lookup(meta.requestId, meta.generation, { tool: name, input })
             if (prior.committed && prior.receipt) {
               const receipt = prior.receipt
-              const result = receipt.result as ServerOpResult
+              const result = receipt.result as AgentOpResult
               return { ...result, data: { ...result.data, requestId: meta.requestId, operationId: receipt.operationId, generation: meta.generation, retrySafe: true } }
             }
           } catch (e) { return { ok: false, error: (e as Error).message } }
@@ -267,7 +187,7 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
           error: `工具 ${name} 不在服务端白名单内（域：${TOOL_DOMAIN[name] ?? '未知'}；服务端白名单由部署配置 WORKHUB_AI_DOMAINS 控制，与浏览器设置相互独立）`,
         }
       }
-      const isRead = Object.hasOwn(SERVER_READ_TOOLS, name)
+      const isRead = Object.hasOwn(LEGACY_READ_TOOLS, name)
       const capabilities = Array.isArray(meta?.capabilities)
         ? meta.capabilities
         : meta?.clientId && meta.clientId!=='shared-transition' ? [] : ['*']
@@ -298,10 +218,10 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
         const intent = { tool: name, input }
         // 已提交请求优先读持久回执，票据消费或进程重启都不影响安全重试。
         const prior = await requestAdapter.transport.lookup(id, generation, intent)
-        const reply = (receipt: import('@/storage/commandPlan').Receipt): ServerOpResult => { const r = receipt.result as ServerOpResult; return { ...r, data: { ...r.data, requestId: id, operationId: receipt.operationId, generation, retrySafe: !!meta?.requestId } } }
+        const reply = (receipt: import('@/storage/commandPlan').Receipt): AgentOpResult => { const r = receipt.result as AgentOpResult; return { ...r, data: { ...r.data, requestId: id, operationId: receipt.operationId, generation, retrySafe: !!meta?.requestId } } }
         if (prior.committed && prior.receipt) return reply(prior.receipt)
         if (meta?.replayOnly) return { ok: false, error: '确认票据已失效且没有提交回执，请重新预览确认' }
-        const preview = (command: import('@/commands/core').Command): ServerOpResult => ({ok:true,data:{...previewEnvelope(name,input),requestId:id,generation,confirmHint:{...previewEnvelope(name,input).confirmHint,args:{tool:name,args:input,requestId:id,generation}},targets:command.reads,changes:command.writes.map(w=>({...w,value:w.value?projectRecord({can:table=>capabilities.includes('*') || capabilities.includes((TABLE_DOMAIN[table] || table)+':read')},w.table,w.value):null}))}})
+        const preview = (command: import('@/commands/core').Command): AgentOpResult => ({ok:true,data:{...previewEnvelope(name,input),requestId:id,generation,confirmHint:{...previewEnvelope(name,input).confirmHint,args:{tool:name,args:input,requestId:id,generation}},targets:command.reads,changes:command.writes.map(w=>({...w,value:w.value?projectRecord({can:table=>capabilities.includes('*') || capabilities.includes((TABLE_DOMAIN[table] || table)+':read')},w.table,w.value):null}))}})
         if (prior.pending) {
           if (needsPreview(name, meta)) return preview(prior.pending)
           return reply(await requestAdapter.transport.commit(prior.pending))
@@ -313,7 +233,7 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
           transaction: async (_tables, fn) => fn(plan.tx), requestSync() {},
         }
         const result = await context.run({ adapter, events }, () => dispatchAgentTool(name, input, domains))
-        if (!result.ok) return result as ServerOpResult
+        if (!result.ok) return result as AgentOpResult
         const command = plan.command(generation, id, intent, result)
         command.events = events
         if (needsPreview(name, meta)) return preview(await requestAdapter.transport.preview!(command))

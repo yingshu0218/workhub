@@ -18,7 +18,6 @@ import type {
   Trophy,
   Workspace,
   ModuleConfig,
-  RelationCategory,
   CustomerRelation,
   Project,
   ProjectMilestone,
@@ -34,12 +33,10 @@ import {
   syncMentionLinks,
   syncRelatedLinks,
   syncRelationLinks,
-  linkAtoms,
-  linkRepo,
 } from './links'
-import { buildLinkId } from './linkId'
 import type { TxnRelatedInput } from './links'
 import { extractMentions } from '@/modules/notes/mentionParse'
+import { FAVORITE_NOTE_TAG, isFavoriteNote, isFavoriteTag, readNoteTags } from '@/modules/notes/metadata'
 
 /** 模块统一从这里拿仓储实例，不直接触碰 Dexie */
 export const workspaceRepo = createRepository<Workspace>('workspaces')
@@ -49,7 +46,8 @@ export const ledgerRepo = createRepository<Ledger>('ledgers')
 export const transactionRepo = createRepository<Transaction>('transactions')
 export const todoRepo = createRepository<Todo>('todos')
 export const noteRepo = createRepository<Note>('notes')
-export const quickNoteRepo = createRepository<QuickNote>('quickNotes')
+// 旧速记台账只供历史导出读取。
+export const quickNoteRepo = { list: createRepository<QuickNote>('quickNotes').list }
 export const habitRepo = createRepository<Habit>('habits')
 export const habitLogRepo = createRepository<HabitLog>('habitLogs')
 export const trophyRepo = createRepository<Trophy>('trophies')
@@ -64,6 +62,7 @@ export const moduleConfigRepo = createRepository<ModuleConfig>('moduleConfigs')
 export { newId }
 // 关联层（原子化一期）：模块统一从这里拿 links 的读写入口，与其它仓储同口径
 export {
+  addCustomerRelation,
   linkRepo,
   buildLinkId,
   linkAtoms,
@@ -80,7 +79,7 @@ export {
  * 笔记 + @提及原子落库（关联层 Phase 2）：笔记行与 mention links 单事务，
  * 盖章/入队与 repository.put 同款口径（含 restoredAt 粘性、deletedAt 清理）。
  * 提及从 markdown 运行时解析（mentionParse.extractMentions）—— mentions 字段已随
- * v15 迁 links，笔记行不再持有。UI（编辑器自动保存 / 速记 / 新建）与 agentOps
+ * v15 迁 links，笔记行不再持有。UI（编辑器自动保存 / 新建）与 agentOps
  * （note_createNote）都经此，禁止各写一份。
  */
 async function saveNoteWithMentionsRevision(
@@ -151,7 +150,7 @@ export async function saveNoteWithMentionsAndRevision(
  */
 export async function updateNoteWithMentions(
   id: string,
-  patch: Partial<Note>,
+  change: Partial<Note> | ((current: Note) => Partial<Note> | null),
   folderId?: string | null,
 ): Promise<void> {
   await storage.transaction(
@@ -159,6 +158,8 @@ export async function updateNoteWithMentions(
     async (tx) => {
       const prev = await tx.get<Note>('notes', id)
       if (!prev || prev.deleted) throw new Error('NOT_FOUND: 目标记录不存在或已删除')
+      const patch = typeof change === 'function' ? change(prev) : change
+      if (!patch) return
       const now = Date.now()
       await tx.update('notes', id, { ...patch, updatedAt: now, rev: (prev.rev ?? 0) + 1 })
       await tx.enqueue('notes', id, 'upsert', now)
@@ -171,6 +172,15 @@ export async function updateNoteWithMentions(
     },
   )
   storage.requestSync()
+}
+
+export function setNoteFavorite(id: string, favorite: boolean): Promise<void> {
+  return updateNoteWithMentions(id, (note) => {
+    const tags = readNoteTags(note.tags)
+    if (isFavoriteNote(tags) === favorite) return null
+    // 在事务中新读取标签，避免收藏覆盖另一处刚保存的标签。
+    return { tags: favorite ? [...tags, FAVORITE_NOTE_TAG] : tags.filter((tag) => !isFavoriteTag(tag)) }
+  })
 }
 
 /**
@@ -457,20 +467,14 @@ export async function saveTransactionWithAttachments(
 }
 
 /**
- * 沟通日志 + 客户最近联系时间原子落库：单 Dexie 事务覆盖 interactions / customers / syncQueue 三表，
- * 任一步失败整体回滚（避免"日志已落库而 lastContactAt 未刷新"的数据不一致）。
+ * 项目跟进和兼容 Agent 沟通入口在同一事务写活动、关联和客户最近联系时间。
+ * 任一步失败整体回滚，避免活动已落库而 lastContactAt 未刷新。
  * 客户侧先 get 最新记录再仅 update lastContactAt 单字段（禁止整记录展开覆盖并发写入的其他字段）。
  *
  * `touchAt`（可选，默认 = interaction.at）：客户侧「最近联系时间」的落库值。
  * 传入它允许调用方把「日志真实时间」与「客户最近联系时间」解耦 —— agentOps 补录历史沟通时
  * 用 `max(prev, at)` 避免把 lastContactAt 拉回过去（否则客户久未跟进提醒永久静默）。
- * 缺省行为与历史完全一致（= interaction.at），UI 两个入口不受影响。
- *
- * **事件下沉（P1 第 2 步 / §2.1 边界②）**：`customer:contacted` 在此统一发出，替代原先
- * 仅 CustomerDetailPage 内联 emit 的孤例。项目跟进（ProjectDetailPage）经本函数落库时
- * 同样获得事件（v0.3 裁决：项目跟进也算客户联系），消除「同一函数两条调用路径只一侧发事件」的漂移。
- * 时机为**事务 commit 之后**（函数出口），永不进事务体。`customer:contacted` 是孤儿事件（无消费者），
- * 对照测试降级为「emit 调用发生」级断言（§七.1）。
+ * 省略 touchAt 时，用沟通日期参与比较。`customer:contacted` 在事务提交后发出。
  */
 export async function saveInteractionAndTouchCustomer(interaction: PutInput<Interaction>, customerId: string, touchAt?: number): Promise<string> {
   const now=Date.now()
@@ -482,44 +486,6 @@ export async function saveInteractionAndTouchCustomer(interaction: PutInput<Inte
     await tx.enqueue('customers',customerId,'upsert',now)
   })
   eventBus.emit('customer:contacted',{customerId});storage.requestSync();return interaction.id
-}
-
-/**
- * 客户关系新增（关联层 Phase 2 · v15 起实现为 kind='relation' link）。
- *
- * 历史口径「双向落两侧 relations[]」（v0.2）已退役：canonical 存储（两端 id 字典序）
- * 下一条 link 就是这对客户的这条语义关系，A/B 任一侧、任一设备发起都操作同一条记录。
- * 单一来源不变：UI（CustomerFormDrawer 经 saveCustomer/createCustomerWithInit 的
- * relations 选择集）与 agentOps（crm_addRelation）都经本层，不各写一份盖章/入队。
- *
- * @returns `{ relationId, deduped }`；同 `目标 + 语义` 已有活 link 时幂等返回（deduped=true）
- */
-export async function addCustomerRelation(
-  customerId: string,
-  targetId: string,
-  label: string,
-  category?: RelationCategory,
-): Promise<{ relationId: string; deduped: boolean }> {
-  if (customerId === targetId) throw new Error('addCustomerRelation: 不能与自身建立关系')
-  // 关联层 Phase 2（v15）：关系 = kind='relation' link（canonical 排序 + meta{label,category}），
-  // 双侧镜像数组退役 —— A/B 任一侧看到的是同一条记录，多端并发天然合流。
-  const id = buildLinkId(
-    { type: 'customers', id: customerId },
-    { type: 'customers', id: targetId },
-    'relation',
-    { label, ...(category ? { category } : {}) },
-  )
-  // 同 目标+语义 判重（与 UI 同款纪律，Issue #39）：已有活 link 即幂等返回，不重复盖章
-  const prev = await linkRepo.get(id)
-  if (prev) return { relationId: id, deduped: true }
-  // linkAtoms 前置校验两端客户存活（幽灵纪律③），违例抛可操作错误
-  await linkAtoms({
-    from: { type: 'customers', id: customerId },
-    to: { type: 'customers', id: targetId },
-    kind: 'relation',
-    meta: { label, ...(category ? { category } : {}) },
-  })
-  return { relationId: id, deduped: false }
 }
 
 /**

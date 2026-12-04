@@ -1,7 +1,5 @@
 /**
  * CRM 页面间共享的轻量展示工具（相对时间等）。
- * 注：原「分层配色 `tierChipTone`」已随手动 `tier` 字段一并移除；健康分档位的展示口径
- * 已收口在 `healthScore.ts` 的 `resolveHealthScoreDisplay`，不要再在这里另起一套。
  */
 import dayjs from 'dayjs'
 

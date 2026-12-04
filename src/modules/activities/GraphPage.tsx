@@ -9,17 +9,7 @@ import { CANVAS_THEMES, useCanvasTheme, type CanvasThemePref } from '@/modules/c
 import { usePanZoom } from '@/modules/crm/usePanZoom'
 import { computeFitView } from '@/modules/crm/graph/fitView'
 import type { GraphNode, GraphLink } from '@/modules/crm/graph/types'
-import type { CanvasGraph } from '@/modules/crm/hooks'
-import { moneyLabel, recordPath } from '@/shared/records'
-const EMPTY: CanvasGraph = {
-  customers: [],
-  projects: [],
-  transactions: [],
-  todos: [],
-  notes: [],
-  interactions: [],
-  projectStatuses: {},
-}
+import { moneyLabel } from '@/shared/records'
 const SEMANTIC: Record<string, string> = {
   explicit_relationship: '明确关系',
   event_participation: '事件参与',
@@ -44,16 +34,6 @@ export default function GraphPage() {
   for (const key of ['from', 'to']) if (params.get(key)) input[key] = params.get(key)
   const query = usePersonalQuery('query_graph', input, !!id),
     [selected, setSelected] = useState<Value>()
-  const visibleNodes = (query.data?.items || []).filter(
-    (n) => table !== 'customers' || n.table === 'customers',
-  )
-  const nodeKeys = new Set(visibleNodes.map((n) => String(n.key))),
-    edgeRows = ((query.data?.edges || []) as Value[]).filter(
-      (e) =>
-        nodeKeys.has(String(e.from)) &&
-        nodeKeys.has(String(e.to)) &&
-        (table !== 'customers' || e.semantic === 'explicit_relationship'),
-    )
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
@@ -64,78 +44,66 @@ export default function GraphPage() {
   }
   useEffect(() => setSelected(undefined), [query.data])
   const { theme, pref, setPref } = useCanvasTheme()
-  const prepared = useMemo(() => {
-    const source = (query.data?.items || []).filter(
-        (n) => table !== 'customers' || n.table === 'customers',
-      ),
-      seen = new Set<string>()
-    const nodes: GraphNode[] = source
-      .filter((n) => {
-        const key = String(n.key)
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      .slice(0, 100)
-      .map((n) => {
-        const kind: GraphNode['kind'] =
-          n.table === 'activities'
-            ? 'activity'
-            : n.table === 'customers'
-              ? 'customer'
-              : n.table === 'projects'
-                ? 'project'
-                : n.table === 'transactions'
-                  ? 'txn'
-                  : n.table === 'todos'
-                    ? 'todo'
-                    : 'note'
-        const slot =
-          kind === 'activity'
-            ? 'project'
-            : kind === 'txn'
-              ? n.type === 'income'
-                ? 'income'
-                : 'expense'
-              : kind
-        return {
-          id: String(n.key),
-          kind,
-          label:
-            (n.table === 'transactions' ? moneyLabel(n.amountMinor, n.currency) + ' ' : '') +
-            String(n.title || n.name || n.summary || n.id),
-          to: String(n.path || recordPath(String(n.table), n.id)),
-          slot,
-          color: '',
-          fill: '',
-          radius: kind === 'activity' ? 21 : kind === 'customer' ? 18 : 13,
-        }
-      })
-    const links: GraphLink[] = ((query.data?.edges || []) as Value[])
-      .filter(
-        (e) =>
-          seen.has(String(e.from)) &&
-          seen.has(String(e.to)) &&
-          (table !== 'customers' || e.semantic === 'explicit_relationship'),
-      )
-      .slice(0, 200)
-      .map((e) => ({
-        source: String(e.from),
-        target: String(e.to),
-        kind: e.semantic === 'explicit_relationship' ? 'relation' : 'belongs',
-        label: String(e.label || SEMANTIC[String(e.semantic)] || '关联'),
-      }))
-    return { nodes, links }
+  const { graph, nodesByKey, edgesById } = useMemo(() => {
+    const nodesByKey = new Map<string, Value>()
+    for (const n of query.data?.items ?? []) {
+      if (table === 'customers' && n.table !== 'customers') continue
+      const key = String(n.key)
+      if (nodesByKey.has(key)) continue
+      nodesByKey.set(key, n)
+      if (nodesByKey.size === 100) break
+    }
+    const edgesById = new Map<string, Value>()
+    for (const e of (query.data?.edges ?? []) as Value[]) {
+      if (!nodesByKey.has(String(e.from)) || !nodesByKey.has(String(e.to))) continue
+      if (table === 'customers' && e.semantic !== 'explicit_relationship') continue
+      edgesById.set(String(e.id), e)
+      if (edgesById.size === 200) break
+    }
+    const nodes: GraphNode[] = [...nodesByKey].map(([key, n]) => {
+      const kind: GraphNode['kind'] =
+        n.table === 'activities'
+          ? 'activity'
+          : n.table === 'customers'
+            ? 'customer'
+            : n.table === 'projects'
+              ? 'project'
+              : n.table === 'transactions'
+                ? 'txn'
+                : n.table === 'todos'
+                  ? 'todo'
+                  : 'note'
+      const slot =
+        kind === 'activity'
+          ? 'project'
+          : kind === 'txn'
+            ? n.type === 'income'
+              ? 'income'
+              : 'expense'
+            : kind
+      return {
+        id: key,
+        kind,
+        label:
+          (n.table === 'transactions' ? moneyLabel(n.amountMinor, n.currency) + ' ' : '') +
+          String(n.title || n.name || n.summary || n.id),
+        slot,
+        radius: kind === 'activity' ? 21 : kind === 'customer' ? 18 : 13,
+      }
+    })
+    const links: GraphLink[] = [...edgesById].map(([id, e]) => ({
+      id,
+      source: String(e.from),
+      target: String(e.to),
+      kind: e.semantic === 'explicit_relationship' ? 'relation' : 'belongs',
+      label: String(e.label || SEMANTIC[String(e.semantic)] || '关联'),
+    }))
+    return { graph: { nodes, links }, nodesByKey, edgesById }
   }, [query.data, table])
   const [size, setSize] = useState({ w: 900, h: 480 }),
     wrap = useRef<HTMLDivElement | null>(null)
   const pan = usePanZoom({ size })
-  const { nodes, links, simRef } = useForceGraph({
-    graph: EMPTY,
-    prepared,
-    size,
-    focusId: table + ':' + id,
-  })
+  const { nodes, links, simRef } = useForceGraph(graph, size)
   useEffect(() => {
     if (!wrap.current) return
     const observer = new ResizeObserver((entries) =>
@@ -270,12 +238,15 @@ export default function GraphPage() {
             aria-label="事实关系图"
           >
             <g transform={`translate(${pan.view.tx},${pan.view.ty}) scale(${pan.view.scale})`}>
-              {(query.data ? links : []).map((edge, i) => {
+              {links.map((edge) => {
+                // 仿真延迟重建时仍可能返回上一次查询的边，用稳定 ID 关联当前证据。
+                const row = edgesById.get(edge.id)
+                if (!row) return null
                 const a = edge.source as GraphNode,
                   b = edge.target as GraphNode
                 return (
                   <line
-                    key={i}
+                    key={edge.id}
                     x1={a.x}
                     y1={a.y}
                     x2={b.x}
@@ -283,84 +254,84 @@ export default function GraphPage() {
                     stroke={theme.relation.stroke}
                     strokeDasharray={edge.kind === 'relation' ? '5 4' : undefined}
                     strokeWidth={2}
-                    onClick={() => setSelected(edgeRows[i])}
+                    onClick={() => setSelected(row)}
                   >
                     <title>{edge.label}</title>
                   </line>
                 )
               })}
-              {(query.data ? nodes : []).map((node) => (
-                <g
-                  key={node.id}
-                  transform={`translate(${node.x || 0},${node.y || 0})`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={node.label}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ')
-                      setSelected(visibleNodes.find((n) => n.key === node.id))
-                  }}
-                  onPointerDown={(e) => {
-                    e.stopPropagation()
-                    drag.current = {
-                      node,
-                      x: e.clientX,
-                      y: e.clientY,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      moved: false,
-                    }
-                    e.currentTarget.setPointerCapture?.(e.pointerId)
-                  }}
-                  onPointerMove={(e) => {
-                    const d = drag.current
-                    if (!d) return
-                    d.moved ||= Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4
-                    d.node.fx = (node.x || 0) + (e.clientX - d.x) / pan.view.scale
-                    d.node.fy = (node.y || 0) + (e.clientY - d.y) / pan.view.scale
-                    d.x = e.clientX
-                    d.y = e.clientY
-                    simRef.current?.alpha(0.4).restart()
-                  }}
-                  onPointerUp={() => {
-                    if (drag.current) {
-                      drag.current.node.fx = null
-                      drag.current.node.fy = null
-                    }
-                  }}
-                  onPointerCancel={() => {
-                    if (drag.current) {
-                      drag.current.node.fx = null
-                      drag.current.node.fy = null
+              {nodes
+                .filter((node) => nodesByKey.has(node.id))
+                .map((node) => (
+                  <g
+                    key={node.id}
+                    transform={`translate(${node.x || 0},${node.y || 0})`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={node.label}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') setSelected(nodesByKey.get(node.id))
+                    }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation()
+                      drag.current = {
+                        node,
+                        x: e.clientX,
+                        y: e.clientY,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        moved: false,
+                      }
+                      e.currentTarget.setPointerCapture?.(e.pointerId)
+                    }}
+                    onPointerMove={(e) => {
+                      const d = drag.current
+                      if (!d) return
+                      d.moved ||= Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4
+                      d.node.fx = (node.x || 0) + (e.clientX - d.x) / pan.view.scale
+                      d.node.fy = (node.y || 0) + (e.clientY - d.y) / pan.view.scale
+                      d.x = e.clientX
+                      d.y = e.clientY
+                      simRef.current?.alpha(0.4).restart()
+                    }}
+                    onPointerUp={() => {
+                      if (drag.current) {
+                        drag.current.node.fx = null
+                        drag.current.node.fy = null
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      if (drag.current) {
+                        drag.current.node.fx = null
+                        drag.current.node.fy = null
+                        drag.current = undefined
+                      }
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (!drag.current?.moved) setSelected(nodesByKey.get(node.id))
                       drag.current = undefined
-                    }
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (!drag.current?.moved)
-                      setSelected(visibleNodes.find((n) => n.key === node.id))
-                    drag.current = undefined
-                  }}
-                >
-                  <circle
-                    r={node.radius}
-                    fill={
-                      'fill' in theme[node.slot]
-                        ? (theme[node.slot] as { fill: string }).fill
-                        : 'transparent'
-                    }
-                    stroke={theme[node.slot].stroke}
-                  />
-                  <text
-                    textAnchor="middle"
-                    y={node.radius + 16}
-                    fill={theme.label}
-                    style={{ fontSize: 12 }}
+                    }}
                   >
-                    {node.label.slice(0, 22)}
-                  </text>
-                </g>
-              ))}
+                    <circle
+                      r={node.radius}
+                      fill={
+                        'fill' in theme[node.slot]
+                          ? (theme[node.slot] as { fill: string }).fill
+                          : 'transparent'
+                      }
+                      stroke={theme[node.slot].stroke}
+                    />
+                    <text
+                      textAnchor="middle"
+                      y={node.radius + 16}
+                      fill={theme.label}
+                      style={{ fontSize: 12 }}
+                    >
+                      {node.label.slice(0, 22)}
+                    </text>
+                  </g>
+                ))}
             </g>
           </svg>
         </div>
@@ -439,7 +410,7 @@ export default function GraphPage() {
           节点与关系列表（键盘可用）
         </summary>
         <ul className="grid gap-2 py-3 sm:grid-cols-2">
-          {visibleNodes.map((node) => (
+          {[...nodesByKey.values()].map((node) => (
             <li key={String(node.key)}>
               <button
                 className="text-primary"
@@ -460,7 +431,7 @@ export default function GraphPage() {
           ))}
         </ul>
         <ul className="space-y-2">
-          {edgeRows.map((edge) => (
+          {[...edgesById.values()].map((edge) => (
             <li key={String(edge.id)}>
               <button className="text-primary" onClick={() => setSelected(edge)}>
                 {String(edge.label || SEMANTIC[String(edge.semantic)])} · {String(edge.from)} →{' '}

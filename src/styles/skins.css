@@ -383,7 +383,7 @@ h4,
    皮肤层补刀选择器，双锚定「surface 面板底 + 大圆角/border/shadow 面板形态」，
    覆盖弹窗、浮层、信息卡等未迁移语义类的裸 Tailwind 面板。
    border/rounded 用 [class~=] token 级匹配：只命中完整类名 border / rounded-xl / rounded-2xl，
-   排除 border-t/r/b/l 单侧描边、rounded-t-*/rounded-b-* 单侧圆角与 rounded-full chip，
+   排除 border-t/r/b/l 单侧描边、以 rounded-t- 或 rounded-b- 开头的单侧圆角和 rounded-full chip，
    避免误伤侧栏、分段头、图标按钮、胶囊徽章等小组件。
    dialog 档多锚一层 shadow 并置于其后：带 border 的弹窗命中弹窗阴影而非卡片阴影。
    none 皮肤不含本段，默认形态零变化。 */

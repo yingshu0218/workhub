@@ -45,6 +45,37 @@ function noteFolderMembershipScope(scope){
   const where=scope.where
   return !!where && Object.keys(where).length===4 && where.deleted===0 && where.fromType==='notes' && where.toType==='noteFolders' && where.kind==='member'
 }
+const TIMELINE_CONTACT_LIMIT = 50
+const TIMELINE_ENDPOINTS = [['from', 'to'], ['to', 'from']]
+function requireTimelineOwner(h) {
+  if (h.client !== 'owner') throw new Error('FORBIDDEN: 联系人时间线仅供拥有者查看')
+}
+function timelineVisibility(h) {
+  const config = h.get('moduleConfigs', core.LEGACY_CONTACT_PREFERENCES_ID)
+  return { hide: !!config && !config.deleted && config.payload?.blacklist?.hideInTimeline === true }
+}
+function timelineContactPredicate(alias, options, params) {
+  if (!options.hide) return '1=1'
+  const column = alias + '.intimacy'
+  const level = `COALESCE(json_extract(CASE WHEN json_valid(${column}) THEN ${column} END,'$.level'),'')!='I7'`
+  // 档案直达延续旧时间线的查看权，其余被隐藏的参与者仍不进入投影。
+  if (!options.directContactId) return level
+  params.timelineDirectContact = options.directContactId
+  return `(${level} OR ${alias}.localId={:timelineDirectContact})`
+}
+function timelineAssociation(alias, activityId, targetType, [activityEnd, relatedEnd]) {
+  return `${alias}.${activityEnd}Type='activities' AND ${alias}.${activityEnd}Id=${activityId}
+    AND ${alias}.${relatedEnd}Type='${targetType}' AND ${alias}.kind='related' AND ${alias}.deleted=0`
+}
+function timelineParticipation(activityId, options, params, columns = '1') {
+  const visibility = timelineContactPredicate('contact', options, params)
+  if (options.contactId) params.timelineContact = options.contactId
+  // 旧工具允许反向创建 related。分开查询使 SQLite 两个方向分别使用端点索引，避免相关子查询扫描全部边。
+  return TIMELINE_ENDPOINTS.map(direction => `SELECT ${columns}
+    FROM links AS participation JOIN customers AS contact ON contact.localId=participation.${direction[1]}Id
+    WHERE ${timelineAssociation('participation', activityId, 'customers', direction)} AND contact.deleted=0
+      AND ${visibility}${options.contactId ? ' AND contact.localId={:timelineContact}' : ''}`).join(' UNION ALL ')
+}
 exports.scoped=e=>{try{const h=host($app,e),d=e.requestInfo().body
   const noteMembershipRead=d.table==='links'&&h.principal.clientId!=='owner'&&h.principal.capabilities.includes('note:read')&&noteFolderMembershipScope(d.scope)
   if(!h.can(d.table)&&!noteMembershipRead)throw new Error('FORBIDDEN: '+d.table)
@@ -61,7 +92,7 @@ function host(app,e){
     }
     return cache[k] || undefined
   }
-  const select=(table,q)=>{
+  const select=(table,q,timeline)=>{
     if(!['activities','customers','projects','projectMilestones','todos','todoLists','transactions','ledgers','notes','noteFolders','attachments','links','interactions','habits','operations','operation_effects'].includes(table))throw new Error('INVALID_QUERY: '+table)
     if(q.ids && !q.ids.length)return []
     if(q.ids?.length>400 && !q.projection){
@@ -75,6 +106,17 @@ function host(app,e){
     if(q.excludeIds?.length){if(q.excludeIds.length>20000 || !q.projection)throw new Error('LIMIT_EXCEEDED: 排除范围');params.excludedIds=JSON.stringify(q.excludeIds);terms.push('localId NOT IN (SELECT value FROM json_each({:excludedIds}))')}
     if(q.timeField){if(!['occurredAt','committedAt','dueAt'].includes(q.timeField))throw new Error('INVALID_QUERY: timeField');for(const bound of ['from','to'])if(q[bound]!==undefined){terms.push(q.timeField+(bound==='from'?'>=':'<=')+'{:'+bound+'}');params[bound]=q[bound]}}
     if(q.q){const fields=table==='activities'?['title','summary']:table==='transactions'?['summary']:table==='todos'?['title']:['name'];terms.push('('+fields.map(field=>q.projection?'instr(lower('+field+'),lower({:q}))>0':field+'~{:q}').join(' || ')+')');params.q=q.q}
+    // 第三个参数由拥有者时间线内部传入，外部 scoped 读不能指定关联或可见性条件。
+    if (timeline && table === 'activities') {
+      terms.push('EXISTS (' + timelineParticipation('activities.localId', timeline, params) + ')')
+      if (timeline.topicId) {
+        params.timelineTopic = timeline.topicId
+        const linked = TIMELINE_ENDPOINTS.map(direction => `SELECT 1 FROM links AS topic
+          WHERE ${timelineAssociation('topic', 'activities.localId', 'projects', direction)} AND topic.${direction[1]}Id={:timelineTopic}`)
+        terms.push('EXISTS (' + linked.join(' UNION ALL ') + ')')
+      }
+    }
+    if (timeline && table === 'customers') terms.push(timelineContactPredicate('customers', timeline, params))
     const sort=q.sort || (['operations','operation_effects'].includes(table)?'id':'localId')
     if(!/^[-\w,]+$/.test(sort) || sort.split(',').some(k=>!['id','localId','occurredAt','committedAt','dueAt','sequence','ordinal','name','updatedAt'].includes(k.replace(/^-/,''))))throw new Error('INVALID_QUERY: sort')
     const limit=Math.min(20001,Math.max(1,Number(q.limit || 50))),offset=Math.max(0,Number(q.offset || 0))
@@ -107,7 +149,48 @@ function host(app,e){
     }
     return app.findRecordsByFilter(table,terms.join(' && '),sort,limit,offset,params).map(r=>commands.rowOf(r))
   }
-  return {get,select,groupedFinance:q=>select('activities',{...q,projection:'grouped',limit:20001}).map(r=>r.id),hash:s=>$security.sha256(s),now:Date.now(),owner:principal.owner,client:principal.clientId,can:(table,write)=>auth.can(principal,table,write),principal}
+  const timelineContacts = (ids, options) => {
+    if (!ids.length) return new Map()
+    const params = { timelineIds: JSON.stringify(ids) }
+    // 筛选联系人时仍展示该活动的其他可见参与者。
+    const participation = timelineParticipation('activity.localId', { hide: options.hide, directContactId: options.directContactId }, params,
+      "contact.localId AS id, substr(COALESCE(NULLIF(trim(contact.preferredName),''),contact.name,''),1,120) AS name")
+    // 同页批量取名字，每条活动只跨 JSVM 读取最多一页参与者和一条截断探针。
+    const rows = arrayOf(new DynamicModel({ id: '', contacts: '[]' }))
+    app.db().newQuery(`SELECT activity.localId AS id, (
+      SELECT json_group_array(json_object('id',id,'name',name)) FROM (
+        SELECT DISTINCT id, name FROM (${participation}) ORDER BY id LIMIT ${TIMELINE_CONTACT_LIMIT + 1}
+      )
+    ) AS contacts FROM activities AS activity WHERE activity.localId IN (SELECT value FROM json_each({:timelineIds}))`)
+      .bind(params).all(rows)
+    return new Map(JSON.parse(JSON.stringify(rows)).map(row => [row.id, JSON.parse(row.contacts)]))
+  }
+  return {get,select,timelineContacts,groupedFinance:q=>select('activities',{...q,projection:'grouped',limit:20001}).map(r=>r.id),hash:s=>$security.sha256(s),now:Date.now(),owner:principal.owner,client:principal.clientId,can:(table,write)=>auth.can(principal,table,write),principal}
+}
+function timelineFilterId(h, table, input) {
+  if (input === undefined) return ''
+  if (typeof input !== 'string' || !input || input.length > 240) throw new Error('INVALID_QUERY: '+table)
+  const row = h.get(table, input)
+  if (!row || row.deleted) throw new Error('NOT_FOUND: '+table+'/'+input)
+  return input
+}
+function contactTimeline(h, d, offset, limit) {
+  requireTimelineOwner(h)
+  const contactId = timelineFilterId(h, 'customers', d.contactId)
+  const topicId = timelineFilterId(h, 'projects', d.topicId)
+  const options = { ...timelineVisibility(h), contactId, topicId, directContactId: d.directContact === true ? contactId : '' }
+  const rows = h.select('activities', { ...core.activityFeedSelection(d), projection: 'list', offset, limit: limit + 1 }, options)
+  const page = rows.slice(0, limit)
+  const byActivity = h.timelineContacts(page.map(row => row.id), options)
+  const items = page.map(row => {
+    const contacts = byActivity.get(row.id) || []
+    return {
+      ...core.activityFeedItem(h, row),
+      contacts: contacts.slice(0, TIMELINE_CONTACT_LIMIT),
+      ...(contacts.length > TIMELINE_CONTACT_LIMIT ? { contactsTruncated: true } : {}),
+    }
+  })
+  return { items, truncated: rows.length > limit }
 }
 function context(app,e,d,name){
   const h=host(app,e),state=commands.stateOf(app),generation=state.getString('generation'),watermark=state.getInt('sequence')
@@ -143,6 +226,66 @@ function canCancelOperation(h,row,generation){
 }
 function operationStatus(row){
   return row.status==='cancelled' && (row.expired===1 || row.result?.cancellationReason==='expired')?'expired':row.status
+}
+function operationInitiator(row) {
+  if (row.clientId === 'owner') return '拥有者网页'
+  return row.clientId ? 'Agent客户端' : '历史客户端'
+}
+function appActivity(app, owner) {
+  const dayMs = 86_400_000
+  const zoneOffset = 8 * 3_600_000
+  const localToday = new Date(Date.now() + zoneOffset)
+  const mondayOffset = (localToday.getUTCDay() + 6) % 7
+  const through = localToday.toISOString().slice(0, 10)
+  const todayStart = localToday.setUTCHours(0, 0, 0, 0)
+  const fromDay = todayStart - (11 * 7 + mondayOffset) * dayMs
+  const from = new Date(fromDay).toISOString().slice(0, 10)
+  const rows = arrayOf(new DynamicModel({ date: '', count: 0 }))
+
+  // 空命令也可能有已提交回执。用效果索引确认发生过业务写入，并按整笔提交计一次。
+  // 按拥有者与提交时间走范围索引，避免取热力图时扫描多年的操作历史。
+  app.db().newQuery(`SELECT date((op.committedAt + {:zoneOffset}) / 1000.0, 'unixepoch') AS date, COUNT(*) AS count
+    FROM operations AS op INDEXED BY idx_operations_recent
+    WHERE op.owner={:owner} AND op.status='committed'
+      AND op.committedAt >= {:startAt} AND op.committedAt < {:endAt}
+      AND EXISTS (SELECT 1 FROM operation_effects AS effect WHERE effect.operationId = op.id)
+    GROUP BY date ORDER BY date`).bind({
+      owner,
+      zoneOffset,
+      startAt: fromDay - zoneOffset,
+      endAt: todayStart + dayMs - zoneOffset,
+    }).all(rows)
+  return { items: JSON.parse(JSON.stringify(rows)), from, through }
+}
+function operationSummaries(app, ids) {
+  const summaries = new Map()
+  if (!ids.length) return summaries
+  const rows = arrayOf(new DynamicModel({ operationId: '', tableName: '', action: '', count: 0, groupCount: 0 }))
+  // 只对本页操作分组，不把 before/after 带出数据库。
+  app.db().newQuery(`WITH grouped AS (
+    SELECT operationId, CASE WHEN redacted=1 THEN '' ELSE tableName END AS tableName,
+      CASE WHEN redacted=1 THEN 'redacted' ELSE action END AS action, COUNT(*) AS count
+    FROM operation_effects WHERE operationId IN (SELECT value FROM json_each({:ids}))
+    GROUP BY 1,2,3
+  ), ranked AS (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY operationId ORDER BY count DESC, tableName, action) AS rank,
+      COUNT(*) OVER (PARTITION BY operationId) AS groupCount FROM grouped
+  )
+  SELECT operationId, tableName, action, count, groupCount FROM ranked WHERE rank <= 6 ORDER BY operationId, rank`)
+    .bind({ ids: JSON.stringify(ids) }).all(rows)
+  for (const { operationId, tableName, action, count, groupCount } of JSON.parse(JSON.stringify(rows))) {
+    if (!summaries.has(operationId)) summaries.set(operationId, { changes: [], groupCount })
+    summaries.get(operationId).changes.push({ table: tableName, action, count })
+  }
+  return summaries
+}
+function operationEffectTitle(effect) {
+  if (effect.redacted) return ''
+  const row = effect.action === 'delete' ? effect.before : effect.after
+  let title = ''
+  if (['activities', 'todos', 'notes'].includes(effect.tableName)) title = row?.title
+  if (['customers', 'projects', 'ledgers', 'noteFolders', 'todoLists'].includes(effect.tableName)) title = row?.name
+  return typeof title === 'string' ? title.trim().slice(0, 120) : ''
 }
 function boundedReceipt(h, value, redacted){
   const receipt=auth.receipt(h.principal,value)
@@ -183,6 +326,24 @@ exports.query=e=>{
     $app.runInTransaction(app=>{
       const {h,offset,limit,envelope}=context(app,e,d,name)
       if(name==='resolve_contacts' || name==='resolve_topics'){result=envelope([],false,core.resolvePersonal(h,name==='resolve_contacts'?'customers':'projects',d));return}
+      if(name==='resolve_timeline_contacts'){
+        requireTimelineOwner(h)
+        const visibility=timelineVisibility(h)
+        const visible={...h,
+          get:(table,id)=>h.select(table,{ids:[id],where:{deleted:0},projection:'list',limit:1},visibility)[0],
+          select:(table,q)=>h.select(table,q,visibility),
+        }
+        result=envelope([],false,core.resolvePersonal(visible,'customers',d));return
+      }
+      if(name==='query_contact_timeline'){
+        const page=contactTimeline(h,d,offset,limit)
+        result=envelope(page.items,page.truncated);return
+      }
+      if(name==='query_app_activity'){
+        if(h.client!=='owner')throw new Error('FORBIDDEN: 应用热力图仅供拥有者查看')
+        const {items,from,through}=appActivity(app,h.owner)
+        result=envelope(items,false,{from,through});return
+      }
       if(name==='search_activities'){const all=core.eventFeed(h,d,offset+limit+1);result=envelope(all.slice(offset,offset+limit),all.length>offset+limit);return}
       if(name==='get_record'){
         const table=String(d.table);if(!h.can(table))throw new Error('FORBIDDEN: '+table)
@@ -212,10 +373,16 @@ exports.query=e=>{
       if(name==='get_contact_context'){
         if(!h.can('customers'))throw new Error('FORBIDDEN: customers')
         const contact=h.get('customers',String(d.id));if(!contact || contact.deleted)throw new Error('NOT_FOUND: 联系人')
-        const activities=h.can('activities')?core.eventFeed(h,{contactId:d.id,sourceType:'activity'},11):[]
+        let recent
+        if(h.client==='owner'){
+          recent=contactTimeline(h,{contactId:d.id,directContact:true,from:d.from,to:d.to,timeZone:d.timeZone},0,10)
+        }else{
+          const activities=h.can('activities')?core.eventFeed(h,{contactId:d.id,sourceType:'activity'},11):[]
+          recent={items:activities.slice(0,10),truncated:activities.length>10}
+        }
         const tasks=h.can('todos')?core.taskRows(h,{contactId:d.id}):[]
         const finance=h.can('transactions')?core.financeRows(h,{contactId:d.id,from:d.from,to:d.to}):null
-        result=envelope([core.projectRecord(h,'customers',contact)],false,{recent:{items:activities.slice(0,10),truncated:activities.length>10},commitments:{items:tasks.slice(0,10).map(r=>core.projectRecord(h,'todos',r)),truncated:tasks.length>10},finance:finance?{totals:core.financeTotals(finance),totalMatched:finance.length,scope:{contactId:d.id,from:d.from || null,to:d.to || null}}:{restricted:true}});return
+        result=envelope([core.projectRecord(h,'customers',contact)],false,{recent,commitments:{items:tasks.slice(0,10).map(r=>core.projectRecord(h,'todos',r)),truncated:tasks.length>10},finance:finance?{totals:core.financeTotals(finance),totalMatched:finance.length,scope:{contactId:d.id,from:d.from || null,to:d.to || null}}:{restricted:true}});return
       }
       if(name==='get_operation' || name==='list_operations'){
         if(!h.can('operation'))throw new Error('FORBIDDEN: operation')
@@ -231,15 +398,19 @@ exports.query=e=>{
         if(name==='get_operation'&&d.view==='effects'){
           const r=rows[0];if(!operationOwnedByClient(h,r))throw new Error('FORBIDDEN: operation')
           const effects=h.select('operation_effects',{where:{operationId:r.id},sort:'sequence,ordinal',limit:501}).filter(x=>h.can(x.tableName))
-          result=envelope(effects.slice(offset,offset+limit).map(x=>({id:x.id,table:x.tableName,recordId:x.recordId,beforeRev:x.beforeRev,afterRev:x.afterRev,action:x.action,redacted:!!x.redacted,path:core.recordPath(x.tableName,x.recordId)})),effects.length>offset+limit);return
+          result=envelope(effects.slice(offset,offset+limit).map(x=>({id:x.id,table:x.tableName,recordId:x.recordId,beforeRev:x.beforeRev,afterRev:x.afterRev,action:x.action,redacted:!!x.redacted,path:core.recordPath(x.tableName,x.recordId),...(h.client==='owner'?{title:operationEffectTitle(x),occurredAt:x.occurredAt}:{})})),effects.length>offset+limit);return
         }
-        if(name==='list_operations'){result=envelope(rows.slice(0,limit).map(r=>({id:r.id,path:core.recordPath('operations',r.id),requestId:r.requestId,status:operationStatus(r),kind:r.kind,initiator:r.clientId==='owner'?'拥有者网页':'Agent客户端',canCancel:canCancelOperation(h,r,generation),generation:r.generation,watermark:r.sequence,committedAt:r.committedAt,updatedAt:r.updatedAt,detailsQuery:{name:'get_operation',input:{operationId:r.id}}})),rows.length>limit);return}
+        if(name==='list_operations'){
+          const page=rows.slice(0,limit)
+          const summaries=h.client==='owner'&&d.includeSummary===true?operationSummaries(app,page.map(r=>r.id)):new Map()
+          result=envelope(page.map(r=>({id:r.id,path:core.recordPath('operations',r.id),requestId:r.requestId,status:operationStatus(r),kind:r.kind,initiator:operationInitiator(r),canCancel:canCancelOperation(h,r,generation),generation:r.generation,watermark:r.sequence,committedAt:r.committedAt,updatedAt:r.updatedAt,detailsQuery:{name:'get_operation',input:{operationId:r.id}},...(summaries.has(r.id)?{summary:summaries.get(r.id)}:{})})),rows.length>limit);return
+        }
         result=envelope(rows.slice(0,limit).map(r=>{
           if(!operationOwnedByClient(h,r))throw new Error('FORBIDDEN: operation')
           const effects=h.select('operation_effects',{where:{operationId:r.id},sort:'sequence,ordinal',limit:501}).filter(x=>h.can(x.tableName))
           const effectRows=effects.map(x=>({id:x.id,table:x.tableName,recordId:x.recordId,beforeRev:x.beforeRev,afterRev:x.afterRev,action:x.action,redacted:!!x.redacted,path:core.recordPath(x.tableName,x.recordId)}))
           const receipt=r.status==='committed'?boundedReceipt(h,r.result,effects.some(x=>x.redacted)):null
-          return {id:r.id,path:core.recordPath('operations',r.id),requestId:r.requestId,status:operationStatus(r),kind:r.kind,initiator:r.clientId==='owner'?'拥有者网页':'Agent客户端',canCancel:canCancelOperation(h,r,generation),generation:r.generation,watermark:r.sequence,committedAt:r.committedAt,updatedAt:r.updatedAt,receipt,effects:effectRows.slice(0,50),effectsTruncated:effects.length>50,effectsQuery:{name:'get_operation',input:{operationId:r.id,view:'effects'}}}
+          return {id:r.id,path:core.recordPath('operations',r.id),requestId:r.requestId,status:operationStatus(r),kind:r.kind,initiator:operationInitiator(r),canCancel:canCancelOperation(h,r,generation),generation:r.generation,watermark:r.sequence,committedAt:r.committedAt,updatedAt:r.updatedAt,receipt,effects:effectRows.slice(0,50),effectsTruncated:effects.length>50,effectsQuery:{name:'get_operation',input:{operationId:r.id,view:'effects'}}}
         }),rows.length>limit);return
       }
       if(name==='query_graph'){

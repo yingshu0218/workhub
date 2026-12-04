@@ -1,7 +1,7 @@
 /**
  * 待办「正文 ↔ 标题」口径收口回归（Issue #148 后续）
  *
- * 背景：Issue #148 把表单改成「正文首行即标题」，但 `todos.title/desc` 有 4 条写入口。
+ * 背景：Issue #148 把表单改成「正文首行即标题」，表单与 Agent 共用 `todos.title/desc`。
  * 本测试锁死收口后的两条纪律：
  *   ① 所有写入口共用同一份换算（`splitTodoText` / `toTodoText` / `deriveTodoTitle`）；
  *   ② Agent 建的待办（title≠desc 首行的历史形态）经 UI 往返后 **desc 不再被改写**。
@@ -13,9 +13,7 @@ import {
   splitTodoText,
   needsTodoTextNormalize,
 } from '../title'
-import { quickCaptureTodoTitle } from '@/modules/notes/quickCapture'
-
-describe('① 标题推导：口径与速记转待办同源', () => {
+describe('① 标题推导', () => {
   it('首行 trim 后作标题', () => {
     expect(deriveTodoTitle('跟进深蓝续约\n本周五前给出报价')).toBe('跟进深蓝续约')
     expect(deriveTodoTitle('   写周报  \n细节')).toBe('写周报')
@@ -26,11 +24,6 @@ describe('① 标题推导：口径与速记转待办同源', () => {
     expect(deriveTodoTitle('   ')).toBe('未命名待办')
   })
 
-  it('与 quickCaptureTodoTitle 逐例一致（单一实现，不是复制品）', () => {
-    for (const body of ['甲方跟进\n细节', '', '   ', 'x'.repeat(120), '单行']) {
-      expect(deriveTodoTitle(body)).toBe(quickCaptureTodoTitle(body))
-    }
-  })
 })
 
 describe('② splitTodoText：正文 → 落库态（唯一拆分口径）', () => {

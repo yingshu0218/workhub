@@ -78,7 +78,8 @@ export function agentToolVisibility(principal: AgentToolPrincipal, deployed: Rec
       case 'getCustomer': return canRead('crm') && canRead('link')
       case 'searchEntities': return false // 兼容全域搜索不对有限凭据开放。
       case 'link_link': return canWrite('link') && resolvableDomains.some(canRead)
-      case 'crm_addRelation': return canWrite('link') && canRead('crm')
+      // 同一独立凭据只发现通用入口。旧名仍按原 CRM 部署开关处理已发布的调用与回执。
+      case 'crm_addRelation': return false
       case 'crm_addInteraction': return ['crm', 'activity', 'link'].every(canWrite)
       default: {
         const readDomain = legacyReadDomain(name, '')

@@ -1,27 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@/design-system/Icon'
 import { useNavigate } from 'react-router-dom'
 import { useCollection } from '@/queries/hooks'
 import { customerRepo } from '@/repositories'
 import { useIsMobile } from '@/shared/useIsMobile'
-import type { Customer, CustomerGroup, IntimacyLevel } from '@/db/types'
-import { INTIMACY_VISUAL, customerInGroup } from '@/db/types'
+import type { Customer, CustomerGroup } from '@/db/types'
+import { customerInGroup } from '@/db/types'
 import { setCustomerGroup } from '@/repositories'
 import { Button, Card, EmptyState, PageHeader, StatCard, inputCls } from '@/design-system/ui'
-import { FilterChip } from '@/design-system/FilterChip'
 import CustomerFormDrawer from './CustomerFormDrawer'
 import { CustomerGroupNav } from './CustomerGroupNav'
 import { GroupEditorDrawer } from './GroupEditorDrawer'
-import { CustomerRow, CustomerCard, IntimacyFilterMenu } from './CrmListParts'
+import { CustomerRow, CustomerCard } from './CrmListParts'
 import { tagsForGroupJoin } from './shared'
-import { filterBlacklisted, useIntimacyConfig, resolveIntimacyLevel } from './intimacy'
+import { useContactHeat } from './contactHeat'
 import {
   useCustomerGroups,
   useCustomerGroupCounts,
   useCustomerGroupIdOf,
   useCustomerListStats,
   STALE_FOLLOW_UP_DAYS,
-  useCustomerScoreRows,
 } from './hooks'
 
 /** 客户管理主页面（对齐原型 08-crm-list） */
@@ -41,24 +39,20 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
    * `isMobile` 为 false 的一侧即本次适配前的原实现。
    */
   const isMobile = useIsMobile()
-  /**
-   * 筛选维度（改版）：**健康分/亲密度分层不再进左栏**。
-   * 左栏只承载「用户自己加的分组」；分层收进工具栏浮层，并作为**与自定义分组正交的筛选条件**
-   * （两者可叠加：自定义分组圈人 ∩ 分层档位）。分层 key 取自配置，档位名随配置可变。
-   */
-  const [levelFilter, setLevelFilter] = useState<'all' | IntimacyLevel>('all')
   const [keyword, setKeyword] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   // 自定义分组（Issue #63）：选中分组 id 与编辑弹层
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [editorGroup, setEditorGroup] = useState<CustomerGroup | 'new' | null>(null)
   const [page, setPage] = useState(0)
-  useEffect(() => setPage(0), [keyword, levelFilter, selectedGroupId])
+  useEffect(() => setPage(0), [keyword, selectedGroupId])
 
   const customGroups = useCustomerGroups()
   // 手动分组归属已迁 links（v16 member）：Map<customerId, groupId> 索引代替行字段
   const groupIdOf = useCustomerGroupIdOf()
-  const intimacyCfg = useIntimacyConfig()
+  const heat = useContactHeat('hideInTimeline')
+  const customersById = useMemo(() => new Map(customers.map((row) => [row.id, row])), [customers])
+  const heatById = useMemo(() => new Map(heat.map((row) => [row.id, row])), [heat])
   /**
    * 客户拖入分组（2026-10-16，2026-10-17 起分模式）：
    * - 手动组：**groupId 单选覆盖**——拖入即加入（自动离开原手动组），一个客户至多属一个手动组
@@ -98,36 +92,17 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
    * 配置文案写的是「客户列表与时间线中隐藏（仅档案直接访问可见）」，
    * 所以档案页（含单客户时间线）不受影响，只屏蔽「列举客户」的这些面。
    */
-  const visibleCustomers = filterBlacklisted(customers, intimacyCfg, 'hideInTimeline')
-  // 算法兜底入参只需为「未手动设置档位」的客户计算（批次查询，避免 N+1）。
-  // 刻意用**全量** customers：它是算法输入而不是列表呈现，被隐藏的客户一旦不再被列举，
-  // 若从入参里摘掉会让算法分凭空变化（口径漂移）。
-  const scoreInputs = useCustomerScoreRows(
-    customers.filter((c) => !c.intimacy?.level).map((c) => c.id),
-  )
+  const visibleCustomers = useMemo(() => heat.flatMap(({ id }) => {
+    const customer = customersById.get(id)
+    return customer ? [customer] : []
+  }), [customersById, heat])
   const groupCounts = useCustomerGroupCounts(visibleCustomers, customGroups, groupIdOf)
   const selectedGroup = customGroups.find((g) => g.id === selectedGroupId) ?? null
   // 顶部统计（改版）：口径全部与分层无关 —— 总数 / 本月新增 / 待跟进 / 待核对收入
   const stats = useCustomerListStats(visibleCustomers)
 
-  /**
-   * 每客户解析出的健康分档位（手动优先 → 算法兜底）—— 分组、统计与行内 chip 共用这一份口径。
-   * 原手动 `tier` 已删除，分层维度统一由健康分承担（两套分层合并为一套）。
-   */
-  const levelOf = (c: Customer): IntimacyLevel =>
-    resolveIntimacyLevel(c, intimacyCfg, scoreInputs[c.id] ?? null).level
-
-  /** 各健康分档位人数（key 从配置派生，档位名随配置可变） */
-  const counts: Record<string, number> = { total: visibleCustomers.length }
-  for (const lv of intimacyCfg.levels) counts[lv.key] = 0
-  for (const c of visibleCustomers) {
-    const key = levelOf(c)
-    counts[key] = (counts[key] ?? 0) + 1
-  }
-
   const list = visibleCustomers
     .filter((c) => {
-      if (levelFilter !== 'all' && levelOf(c) !== levelFilter) return false
       if (selectedGroup && !customerInGroup(c, selectedGroup, groupIdOf.get(c.id))) return false
       if (keyword.trim()) {
         const kw = keyword.trim().toLowerCase()
@@ -137,7 +112,7 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
           ...(c.aliases || []),
           c.company,
           c.title,
-          c.tags.join(' '),
+          (c.tags ?? []).join(' '),
         ]
           .join(' ')
           .toLowerCase()
@@ -145,7 +120,6 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
       }
       return true
     })
-    .sort((a, b) => b.lastContactAt - a.lastContactAt)
   const currentPage = Math.min(page, Math.max(0, Math.ceil(list.length / 50) - 1))
   const pageRows = list.slice(currentPage * 50, (currentPage + 1) * 50)
 
@@ -183,7 +157,7 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
             aria-label={personal ? '新建联系人' : '新建客户'}
             title={personal ? '新建联系人' : '新建客户'}
             onClick={() => setFormOpen(true)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary transition-colors hover:bg-primary-container"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary transition-colors hover:bg-primary-hover"
           >
             <Icon name="person_add" size={18} />
           </button>
@@ -191,12 +165,7 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
       )}
 
       <div className="flex items-start gap-4">
-        {/* 左栏：客户分组菜单（改版：只放「用户自己加的分组」—— 分层是算法推断、用户改不了，
-            与自定义分组混在一栏会让人以为分层也能增删改，已整体移到工具栏浮层）。
-
-            窄屏（<768px）整栏撤掉：它是固定 240px 的兄弟列，留在 390px 里会把主列挤到
-            100px 出头，必然横向溢出。分组是用户自己维护的筛选维度、不能一起砍掉，
-            所以改由右侧列里的 <details> 折叠入口承载，两者共用同一个 CustomerGroupNav。 */}
+        {/* 窄屏的分组与桌面共用同一个菜单。 */}
         {!isMobile && (
           <Card className="hidden w-60 shrink-0 self-start p-4 md:block">
             <CustomerGroupNav
@@ -215,8 +184,6 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
 
         {/* 右侧：统计 + 列表 */}
         <div className="min-w-0 flex-1">
-          {/* 顶部统计（改版）：原「客户总数 + 健康分前 3 档」里三张是分层派生，
-              按用户拍板一并移出列表页 —— 换成本页自己的业务指标，与分层维度彻底解耦 */}
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard
               label={personal ? '联系人总数' : '客户总数'}
@@ -246,9 +213,6 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
             />
           </div>
 
-          {/* 移动工具栏（<768px）：搜索占满整行 + 健康分筛选 chips。
-              桌面的「输入框 w-56 + 下拉浮层 + 计数」三件套在 390px 里排不下（合计约 460px，
-              换行后会散成两三行），所以窄屏换成上下两段。 */}
           {isMobile && (
             <div className="mb-3 mt-4 md:hidden">
               <input
@@ -258,43 +222,12 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
                 placeholder={personal ? '按姓名、别名、机构检索…' : '按姓名、公司、职位、标签检索…'}
                 aria-label="搜索联系人"
               />
-              {/* 横向滚动而不是 flex-wrap：档位数由配置决定（可能 7 档），换行会把工具栏
-                  挤成三四排、把列表压到屏幕外。滚动条在触摸端没有操作价值，一并隐藏。 */}
-              <div className="mt-2.5 -mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <FilterChip active={levelFilter === 'all'} onClick={() => setLevelFilter('all')}>
-                  全部 · {visibleCustomers.length}
-                </FilterChip>
-                {intimacyCfg.levels.map((lv) => {
-                  const on = levelFilter === lv.key
-                  return (
-                    <FilterChip
-                      key={lv.key}
-                      active={on}
-                      onClick={() => setLevelFilter(lv.key)}
-                      /* 选中态沿用图谱圈层色（INTIMACY_VISUAL）：档位→颜色是同一个语义，
-                         在此另写一套色板必然与图谱漂移。内联样式优先级高于选中态的三个 color 类 */
-                      style={
-                        on
-                          ? {
-                              borderColor: INTIMACY_VISUAL[lv.key].color,
-                              color: INTIMACY_VISUAL[lv.key].color,
-                              background: `${INTIMACY_VISUAL[lv.key].color}1f`,
-                            }
-                          : undefined
-                      }
-                    >
-                      {lv.name} · {counts[lv.key] ?? 0}
-                    </FilterChip>
-                  )
-                })}
-              </div>
               <div className="mt-2 text-[0.8571rem] text-on-surface-variant">
                 共 {list.length} 位客户
               </div>
             </div>
           )}
 
-          {/* 筛选工具栏（≥768px）：关键字 + 亲密度（分层从左侧分组移出后的落位，二者可叠加） */}
           {!isMobile && (
             <div className="mb-3 mt-5 hidden flex-wrap items-center gap-2 md:flex">
               <div className="w-56">
@@ -308,13 +241,6 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
                   aria-label="搜索联系人"
                 />
               </div>
-              <IntimacyFilterMenu
-                cfg={intimacyCfg}
-                counts={counts}
-                total={visibleCustomers.length}
-                value={levelFilter}
-                onChange={setLevelFilter}
-              />
               <span className="ml-auto text-[0.8571rem] text-on-surface-variant">
                 共 {list.length} 位客户
               </span>
@@ -388,24 +314,20 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
                     <CustomerRow
                       key={c.id}
                       customer={c}
-                      intimacyCfg={intimacyCfg}
-                      scoreInputs={scoreInputs}
+                      heat={heatById.get(c.id)}
                       index={i}
                       onOpen={() => navigate(`/crm/${c.id}`)}
                     />
                   ))}
                 </Card>
               )}
-              {/* 移动（<768px）：一行一卡 —— 桌面行把健康分/最近联系放在 w-32/w-28 的固定列里，
-                  390px 下这两列没有摆放空间（连名带公司都会截断），所以整体换成卡片。 */}
               {isMobile && (
                 <div className="flex flex-col gap-2 md:hidden">
                   {pageRows.map((c, i) => (
                     <CustomerCard
                       key={c.id}
                       customer={c}
-                      intimacyCfg={intimacyCfg}
-                      scoreInputs={scoreInputs}
+                      heat={heatById.get(c.id)}
                       index={i}
                       onOpen={() => navigate(`/crm/${c.id}`)}
                     />
@@ -445,14 +367,3 @@ export default function CrmPage({ personal = false }: { personal?: boolean }) {
     </div>
   )
 }
-
-/**
- * 亲密度筛选浮层（改版：分层从左侧「客户分组」移出，收进工具栏按钮）。
- *
- * 为什么不做成左栏的第二组条目：分层是**算法推断、用户不可编辑**，而「我的分组」是用户
- * 按 tag 规则自己圈的人 —— 两类东西混在一栏，既会让人以为分层可增删改，也让「分组」这个
- * 概念承担两种语义。收进按钮后它回到本位：一个**可与自定义分组叠加**的筛选条件。
- *
- * 点外关闭沿用 MatchCombobox / ChannelSelect / EntityLinkField 的既有口径
- * （`data-dropdown-root` 认内部 + window 冒泡阶段 `mousedown`），不新造第三套。
- */

@@ -5,8 +5,7 @@ import { queryRows, endpointScope } from '@/storage/scoped'
 import { groupTxnLinks, txnLinksOf, type TxnLinks } from '@/modules/finance/links'
 import { buildSearchIndex, searchAll, type SearchEntityType } from '@/shared/search'
 import { memberIndexOf } from '@/repositories/links'
-// 直读层从 intimacy/direct 引（纯：零 react/Dexie）——barrel 会拖 config.ts 的响应式链，服务端 bundle 禁入
-import { filterBlacklisted, getIntimacyConfig } from '@/modules/crm/intimacy/direct'
+import { filterBlacklisted, getContactBlacklistSettings } from '@/modules/crm/blacklist'
 import { normalizeTodoPriority, todoPriorityFullLabel } from '@/modules/todo/priority'
 import type { Activity, Customer, Habit, Ledger, Link, Note, Project, Todo, Transaction } from '@/db/types'
 
@@ -196,7 +195,7 @@ function projectLedger(l: Ledger) {
   }
 }
 
-/** 客户档案投影：基本档案 + 关系档位摘要，**不含** relations 全量与附件（§2.2） */
+/** 客户档案投影只取基础字段和关系条数 */
 function projectCustomer(c: Customer, relationLinks: Link[]) {
   return {
     id: c.id,
@@ -206,8 +205,6 @@ function projectCustomer(c: Customer, relationLinks: Link[]) {
     decisionLevel: c.decisionLevel,
     tags: c.tags,
     lastContactAt: c.lastContactAt,
-    /** 关系档位（Issue #108：健康分单一来源；缺省=未设置走算法兜底） */
-    ...(c.intimacy ? { intimacy: c.intimacy } : {}),
     /** 关系条数摘要（仅计数，不下发全量，防上下文膨胀；relations 已迁 links，按 link 计数） */
     relationCount: relationLinks.filter(
       (l) => !l.deleted && (l.fromId === c.id || l.toId === c.id),
@@ -269,46 +266,42 @@ export async function listHabits(input: unknown): Promise<ReadResult> {
  */
 export async function searchEntities(input: unknown): Promise<ReadResult> {
   const d = searchEntitiesSchema.parse(input)
-  const [customers, projects, todos, transactions, notes, activities] = await Promise.all([
-    storage.list<Customer>('customers'),
-    storage.list<Project>('projects'),
-    storage.list<Todo>('todos'),
-    storage.list<Transaction>('transactions'),
-    storage.list<Note>('notes'),
-    storage.list<Activity>('activities'),
+  const includes = (type: SearchEntityType) => !d.types || d.types.includes(type)
+  const [customers, projects, todos, transactions, notes, activities, blacklist] = await Promise.all([
+    includes('customer') ? storage.list<Customer>('customers') : [],
+    includes('project') ? storage.list<Project>('projects') : [],
+    includes('todo') ? storage.list<Todo>('todos') : [],
+    includes('transaction') ? storage.list<Transaction>('transactions') : [],
+    includes('note') ? storage.list<Note>('notes') : [],
+    includes('activity') ? storage.list<Activity>('activities') : [],
+    includes('customer') ? getContactBlacklistSettings() : undefined,
   ])
   // 黑名单「全局搜索屏蔽」（缺陷 D15）：Agent 读工具复用同一份 ⌘K 索引 ——
   // 若这里不过滤，被屏蔽的客户会从 AI 侧原样漏出去，等于给开关留了个后门。
-  // 与 CommandPalette 同口径（都调 filterBlacklisted + getIntimacyConfig/useIntimacyConfig）。
-  const intimacyCfg = await getIntimacyConfig()
+  const liveTodos = alive(todos)
   const index = buildSearchIndex({
     activities: alive(activities),
-    customers: filterBlacklisted(alive(customers), intimacyCfg, 'hideInSearch'),
+    customers: blacklist ? filterBlacklisted(alive(customers), blacklist, 'hideInSearch') : [],
     projects: alive(projects),
-    todos: alive(todos),
+    todos: liveTodos,
     transactions: alive(transactions),
-    notes: alive(notes as unknown as Note[]).map((n) => ({ id: n.id, title: n.title, tags: n.tags })),
+    notes: alive(notes).map(({ id, title, tags }) => ({ id, title, tags })),
   })
   const groups = searchAll(index, d.q)
-  const allowed = d.types ? new Set<SearchEntityType>(d.types) : undefined
-  // 待办结果补档位语义（Issue #148 后续 · 上轮审计建议 5）：
-  // `searchAll` 的投影只有 {title, subtitle, path}，Agent 拿到的待办**不带档位**，
-  // 按 ID 回填四档档位全称（如「高 · 重要紧急」），与 UI / query_tasks 共用档位规则。
-  const priorityById = new Map(
-    alive(todos).map((t) => [t.id, { priority: normalizeTodoPriority(t.priority), priorityLabel: todoPriorityFullLabel(t.priority) }]),
-  )
-  const items = groups
-    .filter((g) => (allowed ? allowed.has(g.type) : true))
-    .flatMap((g) =>
-      g.items.map((it) => ({
-        id: it.id,
-        type: it.type,
-        title: it.title,
-        subtitle: it.subtitle,
-        path: it.path,
-        ...(it.type === 'todo' ? (priorityById.get(it.id) ?? {}) : {}),
-      })),
-    )
+  const priorityById = new Map(liveTodos.map(({ id, priority }) => [id, priority]))
+  const items: unknown[] = []
+  for (const group of groups) {
+    for (const item of group.items) {
+      const priority = priorityById.get(item.id)
+      items.push(item.type === 'todo' ? {
+        ...item,
+        priority: normalizeTodoPriority(priority),
+        priorityLabel: todoPriorityFullLabel(priority),
+      } : item)
+      // 只构造一项额外结果，信封据此报告截断。
+      if (items.length > READ_LIMITS.searchEntities) return envelope(items, READ_LIMITS.searchEntities)
+    }
+  }
   return envelope(items, READ_LIMITS.searchEntities)
 }
 
@@ -395,19 +388,3 @@ export async function listLinks(input: unknown): Promise<ReadResult> {
     READ_LIMITS.listLinks,
   )
 }
-
-/** 供测试与白名单复用的读工具清单 */
-export const READ_TOOLS = {
-  resolveEntity: 'resolveEntity',
-  searchEntities: 'searchEntities',
-  getCustomer: 'getCustomer',
-  listTransactions: 'listTransactions',
-  listLedgers: 'listLedgers',
-  listHabits: 'listHabits',
-  listProjects: 'listProjects',
-  listNotes: 'listNotes',
-  listNoteFolders: 'listNoteFolders',
-  listLinks: 'listLinks',
-} as const
-
-export type { Project }

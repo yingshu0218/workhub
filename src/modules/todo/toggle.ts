@@ -17,8 +17,7 @@ import type { Todo } from '@/db/types'
  *   —— 作废是终止而非完成，两个时间戳不可同时存在，否则完成率会误计。
  * - 恢复（Issue #128）：回到 status='todo'，completedAt / voidedAt 一并清空。
  *
- * 口径统一：status 为三态 'todo' | 'done' | 'voided'，'doing' 死枚举已移除；
- * 「专注中」是 focus store 的运行时 UI 状态，不落库。
+ * 口径统一：status 为三态 'todo' | 'done' | 'voided'。
  */
 export async function toggleTodoDone(todo: Todo): Promise<Todo> {
   const done = todo.status === 'done'

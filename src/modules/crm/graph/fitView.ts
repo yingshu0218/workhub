@@ -1,7 +1,7 @@
 import { clampScale, type ViewState } from '../usePanZoom'
 
 /**
- * 「适应画布」视图变换的纯函数（从 GraphCanvas.fitView 抽出，2026-10-12）
+ * GraphPage「适应画布」使用的视图变换。
  *
  * 抽出来的唯一理由：这段数学出过一次**真实缺陷**，而它埋在组件闭包里根本没有单测能碰到。
  * 缺陷：存进 view 的 scale 被 clamp 进 [0.5, 2]，但 tx/ty 仍按**未钳制**的原始 scale 反算，

@@ -2,16 +2,15 @@
  * 待办标题 / 正文的口径唯一来源（Issue #148 后续 · 写入口径收口）
  *
  * 背景：Issue #148 把「新建待办」表单的独立标题输入去掉，改成**正文首行即标题**。
- * 但 `todos.title` / `todos.desc` 是全仓 4 条写入口共写的字段：
+ * 待办表单和 Agent 共用 `todos.title` / `todos.desc`：
  *
  * | 入口 | 位置 |
  * |---|---|
  * | 待办表单 | `modules/todo/TodoPage.tsx` |
- * | 速记转待办 | `modules/notes/quickCapture.ts` |
  * | Agent 建待办 | `agent/executor.ts` `todo_createTodo` |
  * | Agent 改待办 | `agent/executor.ts` `todo_updateTodo` |
  *
- * 收口前只有前两条对齐了「首行 = 标题」，Agent 两条仍各自独立写 title/desc：
+ * 收口前表单按「首行 = 标题」处理，Agent 则独立写 title/desc：
  * Agent 建的 `{title:'季度复盘会', desc:'准备 Q3 数据'}` 一旦在 UI 里被打开并保存，
  * `desc` 就会被编辑回填（`joinTodoText`）改写成 `季度复盘会\n准备 Q3 数据` —— 静默归一化，
  * 连带 ⌘K 搜索副标题（`shared/search.ts`）与工作台今日日程行（`dashboard/cards.tsx`）多出一行标题。
@@ -21,24 +20,13 @@
  * - `toTodoText({title, desc})` —— 落库态 → 单一正文（历史数据补标题行，幂等）；
  * - `splitTodoText(content)` —— 单一正文 → 落库态 `{ title, desc }`（**唯一落库口径**）；
  * - `needsTodoTextNormalize(todo)` —— 历史数据是否与新口径不一致（用于迁移动作计数）。
- *
- * 口径来源：正文取标题的规则与速记转待办 `quickCaptureTodoTitle` 完全一致
- * （单行 trim 后截断 60 字、空文本回退）。**P2 方向反转**：实现本体收口到本模块
- * （agentOps 服务端化——`agent/serverReads.ts` 经本模块取标题口径，服务端 bundle
- * 不能拖 quickCapture → repositories → Dexie 的依赖链），quickCapture.ts 转为 re-export，
- * 旧 import 路径不破坏。
  */
 import type { Todo } from '@/db/types'
 
 /** 正文首行 → 待办标题（唯一实现；空正文回退「未命名待办」；截断 60 字） */
-export function quickCaptureTodoTitle(content: string): string {
-  const firstLine = content.split('\n')[0]?.trim() ?? ''
-  return (firstLine || '未命名待办').slice(0, 60)
-}
-
-/** 正文首行 → 待办标题（与速记转待办同一口径；空正文回退「未命名待办」） */
 export function deriveTodoTitle(body: string): string {
-  return quickCaptureTodoTitle(body)
+  const firstLine = body.split('\n')[0]?.trim() ?? ''
+  return (firstLine || '未命名待办').slice(0, 60)
 }
 
 /**

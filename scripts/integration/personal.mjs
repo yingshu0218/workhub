@@ -102,7 +102,10 @@ try{
   })
   await test('A20 标准MCP公开工具目录与世代查询，零浏览器执行',async()=>{
     const {body}=await list(keyA)
-    assert.equal(body.result.tools.length,50)
+    assert.equal(body.result.tools.length,49)
+    assert.ok(!body.result.tools.some(t=>t.name==='crm_addRelation'))
+    const regular=(await ok('/api/workhub/agents',{action:'issue',name:'现行全域发现',capabilities:caps.filter(cap=>!cap.startsWith('habit:'))})).token
+    assert.equal((await list(regular)).body.result.tools.length,48)
     assert.ok(body.result.tools.some(t=>t.name==='commit_operation'&&t.annotations.risk==='high'&&t.inputSchema.properties.requestId))
     assert.ok(body.result.tools.find(t=>t.name==='fin_recordTransaction').inputSchema.properties.confirmToken)
     for(const name of ['listTodos','get_activity','commit_capture','commit_amend','commit_undo','commit_merge','commit_delete','commit_purge','searchEntities']){
@@ -305,6 +308,159 @@ try{
     assert.equal(r.ok,false);assert.match(r.error,/VERSION_CONFLICT/)
     assert.notEqual((await good('get_record',{table:'activities',id:activityId})).items[0].title,'不应提交的旧预览')
     await good('cancel_operation',{requestId:'amend_phantom',generation})
+  })
+  await test('联系人时间线先过滤参与者再分页，保留档案直达与 Agent 通用查询',async()=>{
+    const first='timeline:amy',second='timeline:bo',hidden='timeline:hidden',removed='timeline:removed',topic='timeline:topic'
+    for (const [localId,name,extra] of [
+      [first,'验收时间线 阿米',{preferredName:'小米',email:'private@example.test'}],
+      [second,'验收时间线 小波',{}],
+      [hidden,'验收时间线 隔离对象',{intimacy:{level:'I7'}}],
+      [removed,'验收时间线 已删除',{deleted:1}],
+    ]) await seed('customers',{localId,name,rev:1,updatedAt:1,deleted:0,...extra})
+    await seed('projects',{localId:topic,name:'联系人时间线事项',status:'active',rev:1,updatedAt:1,deleted:0})
+    await seed('module_configs',{localId:'crm.intimacy',payload:{blacklist:{hideInTimeline:true}},rev:1,updatedAt:1,deleted:0})
+    const day=Date.parse('2026-02-01T00:00:00+08:00')
+    function event(localId, title, offset, deleted=0) {
+      return seed('activities',{localId,title,summary:title,occurredAt:day+offset,recordedAt:day+100,timePrecision:'minute',timeZone:'Asia/Shanghai',category:'communication',rev:1,updatedAt:1,deleted})
+    }
+    function edge(activityId,targetId,{targetType='customers',kind='related',deleted=0,reverse=false}={}) {
+      const [fromType,fromId,toType,toId]=reverse
+        ?[targetType,targetId,'activities',activityId]:['activities',activityId,targetType,targetId]
+      return seed('links',{localId:legacyLink(fromType,fromId,toType,toId,kind),fromType,fromId,toType,toId,kind,rev:1,updatedAt:1,deleted})
+    }
+    await event('timeline:mixed','一起聊方案',1)
+    await event('timeline:older','一起聊客户',0)
+    await event('timeline:unlinked','无联系人',90)
+    await event('timeline:hidden-only','与隔离联系人对话',80)
+    await event('timeline:deleted-edge','已解除关联活动',70)
+    await event('timeline:dead-endpoint','关联联系人已删除',60)
+    await event('timeline:uncanonical','只有提及的联系人',50)
+    await event('timeline:gone','已删除的活动',40,1)
+    await seed('transactions',{localId:'timeline:receipt',summary:'独立收款',amount:3,amountMinor:300,type:'income',currency:'CNY',status:'已结算',occurredAt:day+95,ledgerId:'v1:ledger',rev:1,updatedAt:1,deleted:0})
+    await edge('timeline:mixed',first)
+    await edge('timeline:mixed',first,{reverse:true})
+    await edge('timeline:mixed',second)
+    await edge('timeline:mixed',hidden)
+    await edge('timeline:mixed',topic,{targetType:'projects',reverse:true})
+    await edge('timeline:older',first,{reverse:true})
+    await edge('timeline:hidden-only',hidden)
+    await edge('timeline:deleted-edge',first,{deleted:1})
+    await edge('timeline:dead-endpoint',removed)
+    await edge('timeline:uncanonical',first,{kind:'mention'})
+    await edge('timeline:gone',first)
+    const range={from:'2026-02-01',to:'2026-02-01'}
+    const query=(name,input)=>ok('/api/workhub/personal/query',{name,input})
+    const one=await query('query_contact_timeline',{...range,limit:1})
+    assert.deepEqual(one.items.map(item=>item.sourceId),['timeline:mixed'])
+    assert.deepEqual(one.items[0].contacts,[{id:first,name:'小米'},{id:second,name:'验收时间线 小波'}])
+    assert.ok(one.truncated && one.nextCursor)
+    const next=await query('query_contact_timeline',{...range,limit:1,cursor:one.nextCursor,generation})
+    assert.deepEqual(next.items.map(item=>item.sourceId),['timeline:older'])
+    assert.equal(next.nextCursor,null)
+    const filtered=await query('query_contact_timeline',{...range,contactId:first,topicId:topic,q:'聊方案'})
+    assert.deepEqual(filtered.items.map(item=>item.sourceId),['timeline:mixed'])
+    assert.equal((await query('query_contact_timeline',{...range,contactId:hidden})).count,0)
+    const direct=await query('query_contact_timeline',{...range,contactId:hidden,directContact:true})
+    assert.deepEqual(direct.items.map(item=>item.sourceId),['timeline:hidden-only','timeline:mixed'])
+    assert.deepEqual(direct.items[0].contacts,[{id:hidden,name:'验收时间线 隔离对象'}])
+    const picker=await query('resolve_timeline_contacts',{query:'验收时间线'})
+    assert.deepEqual(picker.candidates.map(item=>item.id).sort(),[first,second].sort())
+    const profile=await query('get_contact_context',{id:first,...range})
+    assert.deepEqual(profile.recent.items.map(item=>item.sourceId),['timeline:mixed','timeline:older'])
+    const focus=await query('get_record',{table:'activities',id:'timeline:unlinked'})
+    assert.equal(focus.items[0].path,'/activities/timeline%3Aunlinked')
+    const denied=await api('/api/workhub/personal/query',{name:'query_contact_timeline',input:range},'','POST',{'X-Workhub-Agent-Key':keyB})
+    assert.equal(denied.status,403)
+    const generic=await good('search_activities',{...range,sourceType:'activity'},keyB)
+    assert.ok(generic.items.some(item=>item.sourceId==='timeline:unlinked'))
+    assert.ok(generic.items.every(item=>item.contacts===undefined))
+    const finance=await good('search_activities',{...range,sourceType:'legacy_finance'},keyB)
+    assert.ok(finance.items.some(item=>item.sourceId==='timeline:receipt'))
+  })
+  await test('应用热力图按北京时间统计拥有者已提交写操作，一次提交只计一次',async()=>{
+    const path='/api/workhub/personal/query',body={name:'query_app_activity',input:{limit:1}}
+    const before=await ok(path,body)
+    const owner=(await rows('users'))[0].id
+    const dayMs=86_400_000
+    const midnight=date=>Date.parse(date+'T00:00:00+08:00')
+    const dateOf=at=>new Date(at+8*3_600_000).toISOString().slice(0,10)
+    const first=midnight(before.from),today=midnight(before.through),yesterday=today-dayMs
+    assert.equal(new Date(before.from).getUTCDay(),1)
+    assert.equal(Math.floor((today-first)/dayMs/7),11)
+    async function add(name,committedAt,{status='committed',count=1,author=owner}={}){
+      const {id}=await seed('operations',{owner:author,requestId:'heatmap_'+name,generation,status,committedAt})
+      for(let ordinal=0;ordinal<count;ordinal++)await seed('operation_effects',{operationId:id,tableName:'notes',recordId:name,action:'create',ordinal})
+    }
+    await add('first',first)
+    await add('before_midnight',yesterday-1)
+    await add('midnight',yesterday,{count:2})
+    await add('empty',yesterday,{count:0})
+    await add('cancelled',yesterday,{status:'cancelled'})
+    await add('other_owner',yesterday,{author:'unrelated_owner'})
+    await add('too_early',first-1)
+    await add('tomorrow',today+dayMs)
+
+    const expected=new Map(before.items.map(({date,count})=>[date,count]))
+    for(const date of [before.from,dateOf(yesterday-1),dateOf(yesterday)])expected.set(date,(expected.get(date)||0)+1)
+    const after=await ok(path,body)
+    assert.deepEqual(after.items,[...expected].sort(([a],[b])=>a.localeCompare(b)).map(([date,count])=>({date,count})))
+    assert.equal(after.nextCursor,null)
+    assert.equal(after.truncated,false)
+    assert.equal((await api(path,body,'')).status,401)
+    assert.equal((await api(path,body,'','POST',{'X-Workhub-Agent-Key':keyB})).status,403)
+  })
+  await test('通用建联保留整组录入的关系来源并复活同一墓碑，旧名可重试回执',async()=>{
+    const catalog=await list(keyA)
+    const names=catalog.body.result.tools.map(tool=>tool.name)
+    assert.ok(names.includes('link_link') && !names.includes('crm_addRelation'))
+    const input={
+      contacts:[{key:'a',name:'来源验收联系人甲'},{key:'b',name:'来源验收联系人乙'}],
+      activities:[{key:'event',title:'合成关系来源',occurredAt:'2026-11-11',timePrecision:'date',
+        contactIds:['a','b'],relations:[{fromContactId:'a',toContactId:'b',label:'合作',category:'project'}]}],
+    }
+    const captured=await commit(await preview('capture',input,'relation_source_fixture'))
+    const relation=captured.changes.find(change=>change.table==='links' && change.row.kind==='relation')
+    const activity=captured.changes.find(change=>change.table==='activities')
+    const {fromId,toId,rev,meta}=relation.row
+    assert.equal(meta.sourceActivityId,activity.id)
+    assert.deepEqual(meta.sourceActivityIds,[activity.id])
+
+    async function legacyWrite(name,args,requestId){
+      const request={...args,requestId,generation}
+      const plan=await good(name,request)
+      const ticket=await confirm(plan)
+      const result=await good(name,{...request,confirmToken:ticket.confirmToken})
+      const replay=await good(name,request)
+      assert.equal(replay.operationId,result.operationId)
+      assert.equal(replay.requestId,requestId)
+      assert.equal(replay.committed,true)
+      return {plan,result}
+    }
+    const reverse={fromType:'customer',fromId:toId,toType:'customer',toId:fromId,kind:'relation',label:'合作',category:'project'}
+    const repeat=await legacyWrite('link_link', reverse, 'relation_source_repeat')
+    assert.deepEqual(repeat.plan.changes,[])
+    assert.equal(repeat.result.linkId,relation.id)
+    const old=await legacyWrite('crm_addRelation',{customerId:toId,targetId:fromId,label:'合作',category:'project'},'relation_source_old_name')
+    assert.equal(old.result.relationId,relation.id)
+    assert.equal(old.result.deduped,true)
+    const readRelation=async()=>{
+      const matches=await rows('links',`localId='${relation.id}'`)
+      assert.equal(matches.length,1)
+      return matches[0]
+    }
+    assert.equal((await readRelation()).rev,rev)
+    assert.deepEqual((await readRelation()).meta,meta)
+
+    await legacyWrite('link_unlink',reverse,'relation_source_unlink')
+    assert.equal((await readRelation()).deleted,1)
+    const revival=await legacyWrite('link_link',reverse,'relation_source_revive')
+    assert.equal(revival.result.linkId,relation.id)
+    const revived=await readRelation()
+    assert.equal(revived.deleted,0)
+    assert.equal(revived.rev,rev+2)
+    assert.deepEqual(revived.meta,meta)
+    const graph=await good('query_graph',{table:'customers',id:fromId})
+    assert.equal(graph.edges.find(edge=>edge.id===relation.id).evidence.activityId,activity.id)
   })
   await test('A26 撤销一个凭据后已存在会话和旧回执重试拒绝，另一客户端可用',async()=>{
     const credentials=await ok('/api/workhub/agents',{action:'list'}),a=credentials.items.find(r=>r.name==='合成Agent A')

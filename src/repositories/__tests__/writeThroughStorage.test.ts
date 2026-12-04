@@ -67,7 +67,7 @@ const ALLOWED_IMPL: Record<string, string> = {
   'src/repositories/localAdmin.ts':
     'settingsRepo.save：settings 表主键是 `key`（非 `id`），与 StorageTx 的 `T extends { id: string }` ' +
     '约束类型不兼容；且它是本地 singleton、刻意不进同步队列，无「随 StorageAdapter 迁移」诉求。' +
-    '（同文件另有 focusSessionRepo.bulkPut / restoreFromJson 用 bulkPut：StorageTx 无该原语。）',
+    '（同文件的 restoreFromJson 使用 bulkPut：StorageTx 无该原语。）',
   'src/storage/dexie.ts':
     '**它就是 StorageAdapter 的实现层**（DexieAdapter.transaction 把 StorageTx 原语直映射到 Dexie 原生事务）。' +
     '「不随适配器迁移」这条理由对它不成立 —— 换 Tauri SQLite 时替换的是整个文件，而不是要求它调用自己。',

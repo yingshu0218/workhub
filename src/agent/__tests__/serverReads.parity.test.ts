@@ -1,24 +1,21 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
-import { AGENT_TOOLS, dispatchAgentTool } from '../executor'
+import { AGENT_TOOLS, LEGACY_READ_TOOLS, dispatchAgentTool } from '../executor'
 import { toolJsonSchema } from '../jsonSchema'
 import { PERSONAL_TOOL_MAP } from '../personalTools'
 import { resetStorageAdapter } from '@/storage'
 import {
-  SERVER_READ_TOOLS,
   dispatchServerReadTool,
-  handlesServerTool,
   serverToolsList,
   initServerExecutor,
 } from '../serverReads'
-import { READ_TOOLS } from '../reads'
 
 /**
  * 服务端读执行器一致性（agentOps 服务端化 P2）
  *
  * 锁三件事：
- * 1. **路由边界**：10 个读工具全在服务端、写工具全不在（relay 路由据此分流）；
+ * 1. **路由边界**：兼容查询和写操作均需通过各自的部署域；
  * 2. **两端一致**：同库同参下，服务端 dispatch 与浏览器桥 dispatch 的读结果**逐字段一致**
  *    （reads.ts 是同一份实现，若未来有人给某一端单独改口径，这里立即转红）；
  * 3. **清单对齐**：serverToolsList 与浏览器 AGENT_TOOLS 的读工具子集同名同域，
@@ -56,22 +53,21 @@ describe('serverReads：服务端读执行器', () => {
 
   })
 
-  it('路由边界（P3）：读工具在自承载表；写工具经 executor 全量接管（initServerExecutor.handles）', async () => {
+  it('路由边界：现役兼容读写工具都受部署域控制', async () => {
     // initServerExecutor 会 setStorageAdapter 覆盖全局单例——用例后恢复，防污染后续用例
     try {
-      const readNames = Object.keys(READ_TOOLS)
-      expect(readNames.length).toBeGreaterThanOrEqual(10)
-      for (const name of readNames) expect(handlesServerTool(name), name).toBe(true)
       const ex = initServerExecutor({
         pb: { baseUrl: 'http://127.0.0.1:59999' },
         domains: { crm: true, fin: true, todo: true, habit: true, project: true, note: true, read: true },
       })
+      for (const name of Object.keys(LEGACY_READ_TOOLS)) expect(ex.handles(name), name).toBe(true)
       for (const name of ['crm_createCustomer', 'fin_recordTransaction', 'todo_createTodo']) {
         expect(ex.handles(name), name).toBe(true)
       }
       expect(ex.handles('no_such_tool')).toBe(false)
       const exClosed = initServerExecutor({ pb: { baseUrl: 'http://127.0.0.1:59999' } })
       expect(exClosed.handles('todo_createTodo')).toBe(false) // 白名单缺省全关
+      expect(exClosed.handles('getCustomer')).toBe(false)
     } finally {
       resetStorageAdapter() // 回到兜底态（下次调用重新动态加载 DexieAdapter），防污染后续用例
     }
@@ -110,8 +106,8 @@ describe('serverReads：服务端读执行器', () => {
   })
 
   it('清单对齐：serverToolsList 与浏览器读工具子集同名同域，schema 含 inputSchema', () => {
-    const list = serverToolsList({ read: true }).filter(tool => handlesServerTool(tool.name))
-    expect(list).toHaveLength(Object.keys(SERVER_READ_TOOLS).length)
+    const list = serverToolsList({ read: true }).filter(tool => Object.hasOwn(LEGACY_READ_TOOLS, tool.name))
+    expect(list).toHaveLength(Object.keys(LEGACY_READ_TOOLS).length)
     const domains = new Set(list.map((t) => t.domain))
     expect(domains.has('read')).toBe(true)
     for (const t of list) {

@@ -17,7 +17,6 @@ import {
   type TodoPriority,
 } from './priority'
 import dayjs from 'dayjs'
-import { useFocusStore } from '@/stores/focus'
 import { toggleTodoDone, voidTodo, restoreTodo } from './toggle'
 import { staggerStyle } from '@/shared/stagger'
 import { ROW_EXIT_DURATION_MS, useRowExit } from '@/shared/useRowExit'
@@ -83,7 +82,6 @@ export default function TodoPage() {
   const [detailId, setDetailId] = useState<string | null>(null)
   // 列表排序方向：按创建时间升序 / 降序
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
-  const focus = useFocusStore()
   // 「逾期提醒」开关（设置 → 通知）：关闭后不再主动提示逾期，仅保留行内标记
   const settings = useSettings()
   const dueWarningOn = settings?.notifications?.todoDueWarning ?? true
@@ -112,7 +110,7 @@ export default function TodoPage() {
     }
   }, [searchParams, setSearchParams])
 
-  // 深链定位：/todo?focus=<todoId>（客户时间线鱼骨 / ⌘K 搜索 / 工作台速记 / 财务凭证穿透入口）——
+  // 深链定位：/todo?focus=<todoId>（客户时间线鱼骨 / ⌘K 搜索 / 财务凭证穿透入口）——
   // 默认视图「今天」未必包含目标，先切到目标所在视图确保可见，滚动 + 高亮 + 挂临时 ring，
   // 并**直达单条详情抽屉**（Issue #162 收口）：深链语义就是「定位到这一条」，
   // 只切视图+滚动、不打开详情，入口承诺的详情仍要用户再点一次行，观感等同「点了没进去」。
@@ -715,7 +713,6 @@ export default function TodoPage() {
               className="divide-y divide-outline-variant/30 px-5"
             >
               {rows.map(({ item: t, leaving }, i) => {
-                const isDoing = focus.todoId === t.id && focus.status === 'running'
                 const isFocusRing = focusRingId === t.id
                 return (
                   <div
@@ -826,14 +823,6 @@ export default function TodoPage() {
                           }`}
                         >
                           {t.title}
-                          {/* 「专注中」为专注计时运行时态，与持久化状态独立；作废条目不再显示 */}
-                          {isDoing && isTodoOpen(t) && (
-                            <span className="ml-2 align-middle">
-                              <Chip tone="blue" icon="timer">
-                                专注中
-                              </Chip>
-                            </span>
-                          )}
                           {isTodoVoided(t) && (
                             <span className="ml-2 align-middle">
                               <Chip tone="gray" icon="block">
@@ -948,19 +937,6 @@ export default function TodoPage() {
                     </div>
                     {/* 四档优先级：展示中文档位名，色板走 priority 收口（不高亮「无」以降低噪音） */}
                     <Chip tone={todoPriorityTone(t.priority)}>{todoPriorityLabel(t.priority)}</Chip>
-                    {isTodoOpen(t) && (
-                      <Button
-                        size="sm"
-                        variant="tonal"
-                        icon="timer"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          focus.start(t.id, t.title)
-                        }}
-                      >
-                        专注
-                      </Button>
-                    )}
                     {/* 作废 / 恢复（Issue #128）：常显，是行内的一等动作，不藏在 hover 里。
                         ⚠️ 行根是 `items-start`（为了让勾选框与标题对齐），所以这一列的
                         每个按钮都要 `self-center` —— 否则它们会贴到行顶，
@@ -1022,7 +998,7 @@ export default function TodoPage() {
         </div>
       </div>
 
-      {/* 单条详情抽屉（Issue #162）：列表行点击进入；抽屉内可打勾/专注/作废恢复/编辑/删除 */}
+      {/* 单条详情抽屉（Issue #162）：列表行点击进入；抽屉内可打勾/作废恢复/编辑/删除 */}
       <TodoDetailDrawer
         todoId={detailId}
         onClose={() => setDetailId(null)}
@@ -1131,7 +1107,7 @@ export { TodoFormDrawer }
  * 想看一条待办的完整内容（正文备注全文、截止时间、归属、关联账目）没有入口。
  *
  * 实现口径对齐财务「凭证详情抽屉」（`FinancePage.TransactionDetailDrawer`）：
- * - 只读呈现 + 抽屉内行动作（打勾完成 / 开始专注 / 作废恢复 / 编辑 / 删除）；
+ * - 只读呈现 + 抽屉内行动作（打勾完成 / 作废恢复 / 编辑 / 删除）；
  * - 状态变更统一走 `./toggle` 领域函数，不在详情里另写一套 status 写入；
  * - 关联账目反查 `transactions.todoIds`（数组弱引用，走 `txnTodoIds` 收口），
  *   点击穿透 `/finance?focus=<txnId>` 打开对应凭证详情；

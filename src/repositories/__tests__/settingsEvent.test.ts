@@ -1,8 +1,7 @@
 /**
  * 事件纪律锁：**事件永在事务之后**（AGENTS.md §6.1）
  *
- * 为什么要有这个文件：全仓其余 emit（repositories/index.ts、crm/intimacy/config.ts、
- * quickCapture.ts）都严格在事务块之外，唯 `settingsRepo.save` 曾把 `settings:changed`
+ * 为什么要有这个文件：`settingsRepo.save` 曾把 `settings:changed`
  * 写在 `db.transaction` 回调体内（put 之后、commit 之前）。
  * 事务一旦回滚，订阅方（effects.ts 的 applySettingsToDom、graph/themes.ts 的画布主题）
  * 已应用一份**未落库**的设置 = 幽灵状态，且**没有任何行为测试能发现**

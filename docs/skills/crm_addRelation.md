@@ -4,7 +4,7 @@
 
 ## 能力
 
-维护客户关系（canonical relation link）
+旧 CRM 建联兼容入口，独立 Agent 新建关系请用 link_link
 
 ## 参数
 
@@ -17,6 +17,10 @@
 | `requestId` | string | 否 | — | 稳定请求标识，首次提交前确定，重试复用。 |
 | `generation` | string | 否 | — | 原数据世代，由查询返回。 |
 | `confirmToken` | string | 否 | — | 按具体预览提示取得的一次性确认票据。 |
+
+## 参数使用说明
+
+供已有调用、待确认计划和回执使用，沿用原 CRM 部署开关与返回字段。新请求用 link_link，fromType/toType 均为 customer，fromId/toId 分别取原 customerId/targetId，kind 为 relation，保留 label 与 category。重试旧请求仍使用原工具名与原请求上下文。
 
 ## 请求上下文与权限
 
@@ -33,7 +37,7 @@
 
 ## 幂等语义
 
-幂等：同 (targetId,label) 已有活 link 时 deduped=true 不重复写。
+同一对联系人、语义与类别已有活边时返回 deduped=true，保留其版本与证据。
 
 ## 实体引用规则
 
@@ -41,7 +45,7 @@
 
 ## 典型说法
 
-- 「把王五设成李四的转介绍人」
+- 「使用原请求参数核对旧 CRM 建联回执」
 
 ## 确认流程
 

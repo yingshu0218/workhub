@@ -24,6 +24,22 @@ function op(app, ownerId, requestId) {
   return app.findRecordsByFilter('operations', 'owner = {:owner} && requestId = {:request}', '', 1, 0, { owner: ownerId, request: requestId })[0]
 }
 function fingerprint(c) { return $security.sha256(core.stable(c.intent === undefined ? c : { intent: c.intent, generation: c.generation })) }
+function verifyRelationDeclaration(command, actor, get) {
+  const intent = command?.intent
+  if (intent?.tool !== 'crm_addRelation' && !(intent?.tool === 'link_link' && intent.input?.kind === 'relation')) return
+  const auth = require(__hooks+'/personal-auth.js')
+  // 重复声明没有写行，仍按建联权限处理，不能因为空计划绕过批准范围。
+  if (!auth.can(actor, 'links', true) || !auth.can(actor, 'links')) core.fail('FORBIDDEN', '缺少关系写入能力：links')
+  for (const w of command.writes) {
+    if (w.table !== 'links' || w.kind !== 'put' || w.value?.kind !== 'relation') continue
+    const previous = get('links', w.id)
+    if (!previous) continue
+    // 升级前的旧预览可能盖章活边或覆盖墓碑的来源。拒绝该计划，已提交的回执仍从原请求读取。
+    if (!previous.deleted || core.stable({ ...previous.meta, ...w.value.meta }) !== core.stable(w.value.meta)) {
+      core.fail('RELATION_PREVIEW_CONFLICT', '原计划会覆盖已有关联，请撤回待确认操作并用新请求重新预览')
+    }
+  }
+}
 function error(e, err) {
   const message = String(err.message || err)
   const code = message.split(':')[0]
@@ -41,7 +57,11 @@ exports.operation = e => {
     if(existing && existing.getString('clientId') && existing.getString('clientId')!==currentActor.clientId)core.fail('FORBIDDEN','操作属于另一客户端')
     if (!existing) return e.json(200, { committed: false })
     if (body.intent !== undefined && existing.getString('fingerprint') !== fingerprint(body)) core.fail('REQUEST_REUSED', '相同请求标识带有不同参数')
-    if (existing.getString('status') !== 'committed') return e.json(200, { committed: false, pending: core.decodePbJson(existing.get('plan')) })
+    if (existing.getString('status') !== 'committed') {
+      const pending = core.decodePbJson(existing.get('plan'))
+      verifyRelationDeclaration(pending, currentActor, (table, id) => rowOf(find($app, table, id)))
+      return e.json(200, { committed: false, pending })
+    }
     return e.json(200, { committed: true, receipt: require(__hooks+'/personal-auth.js').receipt(currentActor,core.decodePbJson(existing.get('result'))) })
   } catch (err) { return error(e, err) }
 }
@@ -84,6 +104,7 @@ exports.apply = (app,e,c) => {
         const actual = rows.map(r => [r.getString('localId'), r.getInt('rev')]).sort((a,b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
         if (core.stable(actual) !== core.stable(scan.versions)) core.fail('VERSION_CONFLICT', '集合已变化：' + scan.table)
       }
+      verifyRelationDeclaration(c, currentActor, get)
       const before = {}
       for (const w of c.writes) {
         const key = w.table + '/' + w.id
@@ -297,8 +318,10 @@ exports.preview = e => {
         if(previous.getString('status')==='cancelled')core.fail('CANCELLED','预览已撤回')
         if (previous.getString('fingerprint') !== fp || previous.getString('planFingerprint') !== planFp) core.fail('REQUEST_REUSED', '请求已绑定另一份预览计划')
         if(previous.getString('status')!=='committed')for(const w of c.writes)core.validateRetiredFeatureWrite(w,rowOf(find(app,w.table,w.id)))
+        if(previous.getString('status')!=='committed')verifyRelationDeclaration(c, previewActor, (table, id) => rowOf(find(app, table, id)))
         result = core.decodePbJson(previous.get('plan')); return
       }
+      verifyRelationDeclaration(c, previewActor, (table, id) => rowOf(find(app, table, id)))
       for(const w of c.writes)core.validateRetiredFeatureWrite(w,rowOf(find(app,w.table,w.id)))
       for (const r of c.reads) {
         const current = rowOf(find(app, r.table, r.id))

@@ -40,8 +40,12 @@ module.exports = __toCommonJS(core_exports);
 
 // src/commands/retiredFeatures.ts
 var RETIRED_FEATURE_MESSAGE = "FEATURE_RETIRED: \u4E60\u60EF\u6253\u5361\u4E0E\u6210\u5C31\u5956\u676F\u529F\u80FD\u5DF2\u4E0B\u7EBF\uFF1B\u5386\u53F2\u8BB0\u5F55\u4EC5\u4F9B\u8BFB\u53D6\u3001\u5BFC\u51FA\u6216\u56DE\u6536\u7AD9\u6062\u590D/\u6E05\u7406\u3002";
-function isRetiredFeatureTable(table) {
-  return ["habits", "habitLogs", "trophies"].includes(table);
+var LEGACY_CONTACT_PREFERENCES_ID = "crm.intimacy";
+var RETIRED_CONTACT_HEALTH_MESSAGE = "FEATURE_RETIRED: \u8054\u7CFB\u4EBA\u5065\u5EB7\u5206\u5DF2\u4E0B\u7EBF\u3002\u65E7\u6863\u4F4D\u548C\u5C4F\u853D\u8BBE\u7F6E\u4F5C\u4E3A\u5386\u53F2\u4FDD\u7559\u3002";
+function retiredFeatureWriteMessage(table, id) {
+  if (table === "quickNotes") return "FEATURE_RETIRED: \u901F\u8BB0\u529F\u80FD\u5DF2\u4E0B\u7EBF\uFF1B\u5386\u53F2\u8BB0\u5F55\u4EC5\u4F9B\u8BFB\u53D6\u3001\u5BFC\u51FA\u6216\u56DE\u6536\u7AD9\u6062\u590D/\u6E05\u7406\u3002";
+  if (["habits", "habitLogs", "trophies"].includes(table)) return RETIRED_FEATURE_MESSAGE;
+  if (table === "moduleConfigs" && id === LEGACY_CONTACT_PREFERENCES_ID) return RETIRED_CONTACT_HEALTH_MESSAGE;
 }
 
 // src/commands/scope.ts
@@ -230,20 +234,25 @@ function checkCommand(c) {
   for (const s of c.scans) if (!BUSINESS_TABLES.includes(s.table) || !Array.isArray(s.versions) || s.versions.length > 2e4) fail("INVALID_SCAN", s.table);
 }
 function validateRetiredFeatureWrite(write, prev) {
-  if (!isRetiredFeatureTable(write.table)) return;
-  if (write.kind === "delete" && prev) return;
   const next = write.value;
-  if (!prev || !next) throw new Error(RETIRED_FEATURE_MESSAGE);
+  if (write.table === "customers" && write.kind === "put" && (next == null ? void 0 : next.intimacy) !== void 0 && stable(next.intimacy) !== stable(prev == null ? void 0 : prev.intimacy)) {
+    throw new Error(RETIRED_CONTACT_HEALTH_MESSAGE);
+  }
+  const message = retiredFeatureWriteMessage(write.table, write.id);
+  if (!message) return;
+  if (write.kind === "delete" && prev) return;
+  if (!prev || !next) throw new Error(message);
   const deleting = !prev.deleted && next.deleted === 1;
   const restoring = prev.deleted === 1 && next.deleted === 0 && Number(next.restoredAt) > 0;
-  if (!deleting && !restoring) throw new Error(RETIRED_FEATURE_MESSAGE);
+  if (!deleting && !restoring) throw new Error(message);
   const lifecycle = /* @__PURE__ */ new Set(["rev", "updatedAt", "deleted", "deletedAt", "restoredAt", "trashSnapshot", "tombstonePushed", "synced"]);
   for (const field of /* @__PURE__ */ new Set([...Object.keys(prev), ...Object.keys(next)])) {
-    if (!lifecycle.has(field) && stable(prev[field]) !== stable(next[field])) throw new Error(RETIRED_FEATURE_MESSAGE);
+    if (!lifecycle.has(field) && stable(prev[field]) !== stable(next[field])) throw new Error(message);
   }
 }
 function validateRecord(table, next, prev, get) {
   if ((prev == null ? void 0 : prev.deleted) && !next.deleted && !next.restoredAt) fail("DELETED", "\u8BF7\u4ECE\u56DE\u6536\u7AD9\u663E\u5F0F\u6062\u590D\uFF1A" + next.id);
+  if (table === "customers" && next.intimacy === void 0 && (prev == null ? void 0 : prev.intimacy) !== void 0) next.intimacy = prev.intimacy;
   if (next.deleted) return;
   const requireRef = (target, value) => {
     if (value === void 0 || value === null || value === "") return;

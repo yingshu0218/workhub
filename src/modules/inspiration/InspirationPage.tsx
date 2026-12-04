@@ -1,21 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '@/design-system/Icon'
-import { useNavigate } from 'react-router-dom'
+import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { useCollection, useQuery } from '@/queries/hooks'
 import { db } from '@/db/db'
-import type { Customer, IntimacyLevel, Todo, Transaction, Note, Link } from '@/db/types'
-import { intimacyLevelName, resolveIntimacyLevel, useIntimacyConfig } from '@/modules/crm/intimacy'
-import { useCustomerScoreRows } from '@/modules/crm/hooks'
+import type { Customer, Todo, Transaction, Note, Link } from '@/db/types'
 import { toggleTodoDone } from '@/modules/todo/toggle'
 import { registerShortcut } from '@/shared/shortcuts'
-import { useFocusStore } from '@/stores/focus'
+import { todoFocusPath } from '@/modules/todo/domain'
 import buildCandidates from './engine'
 import type { CandidateKind, InspirationCandidate } from './engine'
 import { staggerStyle } from '@/shared/stagger'
 
 /**
  * 灵感闪现全屏决策态（对齐原型 02-inspiration-flash · 全屏决策态（样式走设计 token，自动跟随深浅模式与主题包），不套 AppLayout）
- * Space 换一个 / Enter 开始专注（联动 focus store 并跳回工作台）/ Esc 退出回工作台
+ * Space 换一个 / Esc 退出回工作台
  */
 
 const KIND_META: Record<CandidateKind, { chip: string; tone: string; icon: string }> = {
@@ -157,21 +155,6 @@ export default function InspirationPage() {
     note: true,
   })
 
-  // 久未跟进客户的排序权重按**健康分档位**取值（原手动分层已并入健康分）：
-  // 与客户列表/详情页同一套解析口径（手动优先 → 算法兜底），不在本页另算一套。
-  const intimacyCfg = useIntimacyConfig()
-  const scoreInputs = useCustomerScoreRows(
-    customers.filter((c) => !c.intimacy?.level).map((c) => c.id),
-  )
-  const customerLevels = useMemo(() => {
-    const map: Record<string, { level: IntimacyLevel; name: string }> = {}
-    for (const c of customers) {
-      const { level } = resolveIntimacyLevel(c, intimacyCfg, scoreInputs[c.id] ?? null)
-      map[c.id] = { level, name: intimacyLevelName(intimacyCfg, level) }
-    }
-    return map
-  }, [customers, intimacyCfg, scoreInputs])
-
   const candidates = useMemo(
     () =>
       buildCandidates({
@@ -181,9 +164,8 @@ export default function InspirationPage() {
         notes,
         notesByCustomerMention,
         txnCustomerIdsById,
-        customerLevels,
       }).filter((c) => pools[poolOfKind(c.kind)]),
-    [todos, transactions, customers, notes, notesByCustomerMention, txnCustomerIdsById, customerLevels, pools],
+    [todos, transactions, customers, notes, notesByCustomerMention, txnCustomerIdsById, pools],
   )
   const [idx, setIdx] = useState(0)
   const [reminderMsg, setReminderMsg] = useState<string | null>(null)
@@ -237,12 +219,6 @@ export default function InspirationPage() {
     return () => window.clearTimeout(timer)
   }, [reminders])
 
-  const startFocus = () => {
-    if (!current) return
-    useFocusStore.getState().start(current.todoId, current.title)
-    navigate('/')
-  }
-
   const completeTodo = async () => {
     if (!current?.todoId) return
     const todo = todos.find((t) => t.id === current.todoId)
@@ -252,10 +228,9 @@ export default function InspirationPage() {
     next()
   }
 
-  // 快捷键过统一注册表（Esc 退出 / Space 换一个 / Enter 开始专注）
-  // handler 经 ref 间接调用：注册一次，始终拿到最新闭包（避免挂载/卸载风暴）
-  const handlersRef = useRef({ next, startFocus, navigate })
-  handlersRef.current = { next, startFocus, navigate }
+  // handler 经 ref 间接调用：候选变化时继续读取最新回调，无需重注册快捷键。
+  const handlersRef = useRef({ next, navigate })
+  handlersRef.current = { next, navigate }
   useEffect(() => {
     const unsubs = [
       registerShortcut({
@@ -263,12 +238,6 @@ export default function InspirationPage() {
         description: '灵感闪现：换一个',
         scope: 'page',
         handler: () => handlersRef.current.next(),
-      }),
-      registerShortcut({
-        combo: 'enter',
-        description: '灵感闪现：开始专注执行',
-        scope: 'page',
-        handler: () => handlersRef.current.startFocus(),
       }),
       registerShortcut({
         combo: 'esc',
@@ -327,7 +296,7 @@ export default function InspirationPage() {
               没有发现逾期待办、到期日程、待对账流水或久未跟进的客户。去工作台记录一笔，或先享受片刻清闲。
             </div>
             <button
-              className="mt-2 rounded-lg bg-primary px-5 py-2.5 text-[0.9286rem] font-medium text-on-primary hover:bg-primary-container"
+              className="mt-2 rounded-lg bg-primary px-5 py-2.5 text-[0.9286rem] font-medium text-on-primary hover:bg-primary-hover"
               onClick={() => navigate('/')}
             >
               返回工作台
@@ -422,14 +391,15 @@ export default function InspirationPage() {
 
               {/* 操作区 */}
               <div className="mt-6 flex flex-wrap items-center gap-3">
-                <button
-                  className="flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-[0.9643rem] font-semibold text-on-primary transition-colors hover:bg-primary-container"
-                  onClick={startFocus}
-                >
-                  <Icon name="play_arrow" size={17} />
-                  立即专注执行（锁定此任务）
-                  <kbd className="rounded bg-on-primary/20 px-1.5 text-[0.75rem]">Enter</kbd>
-                </button>
+                {current.todoId && (
+                  <RouterLink
+                    className="flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-[0.9643rem] font-semibold text-on-primary transition-colors hover:bg-primary-hover"
+                    to={todoFocusPath(current.todoId)}
+                  >
+                    <Icon name="task_alt" size={17} />
+                    查看待办
+                  </RouterLink>
+                )}
                 <button
                   className="flex h-11 items-center gap-2 surface-card-low rounded-xl !bg-surface-container px-4 text-[0.9286rem] text-on-surface transition-colors hover:border-outline"
                   onClick={next}
@@ -520,12 +490,6 @@ export default function InspirationPage() {
             Space
           </kbd>{' '}
           切换下一个灵感
-        </span>
-        <span>
-          <kbd className="rounded bg-surface-container-high px-1.5 py-0.5 text-on-surface">
-            Enter
-          </kbd>{' '}
-          开启锁定强专注工作态
         </span>
         <span>
           <kbd className="rounded bg-surface-container-high px-1.5 py-0.5 text-on-surface">Esc</kbd>{' '}

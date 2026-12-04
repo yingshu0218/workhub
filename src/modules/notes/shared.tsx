@@ -59,11 +59,6 @@ export function renderMarkdown(md: string): string {
   return DOMPurify.sanitize(raw)
 }
 
-/** 字数（不含空白字符） */
-export function wordCount(md: string): number {
-  return md.replace(/\s/g, '').length
-}
-
 // ===== 预览区基础排版（手写 prose，限定 .note-prose 作用域） =====
 
 export const NOTE_PROSE_CSS = `

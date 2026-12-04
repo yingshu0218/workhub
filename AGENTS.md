@@ -115,7 +115,7 @@ PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅
 
 ## 8. 接入 Agent（本项目自带的桥）
 
-静态目录有 **50 个业务工具**，schema 以 `src/agent/skillSource.ts` 为准。独立接入的 `tools/list` 按本次凭据与部署域过滤，有可确认写入时才附 `confirm_preview`。六种 `preview_*` 统一使用 `commit_operation` 提交。`listHabits` 仅供已有 `habit:read` 的凭据读取历史记录。
+静态目录有 **50 个业务工具**，schema 以 `src/agent/skillSource.ts` 为准。独立接入按本次凭据与部署域过滤，现行全域凭据可见 48 项（含 `confirm_preview`），另有历史 `habit:read` 时 49 项，仅 `todo:read` 时 5 项。独立凭据建联用 `link_link`，旧 `crm_addRelation` 仍接受原契约调用。六种 `preview_*` 统一使用 `commit_operation` 提交。
 远程 Agent 直连 `https://<站点>/relay/mcp`，标准 MCP over HTTP、`Authorization: Bearer <独立凭据>`；不需要仓库、本机进程或在线网页。
 
 - 主路径：拥有者登录 → 设置「Agent 接入」→ 按客户端名称生成限时、一次性的配对码。可把短码交给预期接入的 Agent 兑换；服务端只存配对码和长期凭据的散列，凭据可按接入名称单独撤销，恢复世代也会使旧凭据失效。
@@ -126,7 +126,7 @@ PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅
 - 旧浏览器桥/共享token是兼容路径，当前设置不再展示旧桥入口。共享秘密来源固定为 `WORKHUB_RELAY_TOKEN` → `<dataDir>/relay-token`（0600）→ 首次生成，不允许构建期随机或页面自造；升级世代绑定的7天过渡到期/恢复后不能重开。
 - **禁止用空串/缺失token表示共享身份**：外部HTTP/WS/stdio先拒绝空白凭据；仅实际匹配共享秘密后构造显式内部身份。此P0边界由真实协议回归固定。
 
-兼容桥仍由宿主注入 `authorizeMint`（PocketBase auth-refresh），relay不能自行导入业务鉴权。`mintPairCode`的JS签名在 `src/agent/relay-modules.d.ts` 有声明副本，改JS必须同步声明，相关回归在 `aiBridgePair.test.tsx`。
+兼容桥仍由宿主注入 `authorizeMint`（PocketBase auth-refresh），relay不能自行导入业务鉴权。`mintPairCode`的JS签名在 `src/agent/relay-modules.d.ts` 有声明副本，改JS必须同步声明。配对与兼容回归见 `src/agent/__tests__/relayHttp.test.ts` 和 `personalMcp.test.ts`。
 
 安全边界：凭据鉴权 · 能力白名单 · 中风险一次性票据绑定客户端、requestId、generation、参数及具体计划指纹 · relay不import业务代码 · 数据仅自托管，MCP只返回授权投影。
 客户端跨表镜像接口只给拥有者，不能用Agent有限凭据下载全库。正文/来源/历史显式有界续读；永久清理后旧查询缓存、旧回执与修复快照都不能复活资料。

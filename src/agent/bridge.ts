@@ -205,7 +205,7 @@ export function buildToolsList(domains?: Partial<Record<string, boolean>>) {
   return visibleToolNames(domains).map(name => definitions.get(name)!)
 }
 
-/** 全局单例（App 启动时按 settings.ai.bridgeEnabled 决定是否 connect） */
+/** 兼容桥协议回归共用的实例，由调用方显式建立连接。 */
 export const agentBridge = new AgentBridge()
 
 /** 供测试/工具数校验：可见工具名（与白名单同源） */

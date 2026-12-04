@@ -1,8 +1,9 @@
-import { fail, stable, financeTotals, BUSINESS_TABLES, type Command, type Row, type Write } from './core'
+import { fail, stable, financeTotals, BUSINESS_TABLES, validateRetiredFeatureWrite, type Command, type Row, type Write } from './core'
 import type { Scope } from './scope'
 import { buildLinkId, canonicalEndpoints } from '@/repositories/linkId'
 import type { LinkEndpointTable, LinkKind, LinkMeta } from '@/db/types'
 import { LEGACY_PRIORITY_ALIAS, TODO_PRIORITY_LEVELS, normalizeTodoPriority, todoPriorityFullLabel } from '@/modules/todo/priority'
+export { LEGACY_CONTACT_PREFERENCES_ID } from './retiredFeatures'
 
 export interface Select extends Scope {
   projection?: 'list' | 'identity' | 'link' | 'effect' | 'edge' | 'totals' | 'grouped' | 'count'
@@ -250,8 +251,17 @@ function undo(b: Builder, d: Record<string, unknown>) {
     if (e.redacted || e.action === 'purge') fail('REDACTED_NOT_RECOVERABLE', String(e.recordId))
     const table = String(e.tableName), id = String(e.recordId), current = b.get(table, id)
     if (!current || Number(current.rev || 0) !== e.afterRev) fail('DEPENDENCY_CONFLICT', '后续修改：' + table + '/' + id)
-    if (e.action === 'create') { dependencies(b, table, id, included); b.put(table, { ...current, deleted: 1, deletedAt: b.h.now }) }
-    else { const before = object(e.before); b.put(table, { ...before, id, rev: current.rev, ...(current.deleted && !before.deleted ? { restoredAt: b.h.now } : {}) }) }
+    let next: Row
+    if (e.action === 'create') {
+      dependencies(b, table, id, included)
+      next = { ...current, deleted: 1, deletedAt: b.h.now }
+    } else {
+      const before = object(e.before)
+      next = { ...before, id, rev: current.rev, ...(current.deleted && !before.deleted ? { restoredAt: b.h.now } : {}) }
+    }
+    // 预览沿用提交的退役校验，避免给已无法恢复的旧字段签发确认计划。
+    validateRetiredFeatureWrite({ table, id, kind: 'put', value: next }, current)
+    b.put(table, next)
     differences.push({ effectId: e.id, table, id, action: e.action === 'create' ? 'delete_created' : 'restore_previous' })
   }
   b.result = { undoOf: operationId, differences }
@@ -354,8 +364,29 @@ export function projectRecord(h: Pick<PersonalHost, 'can'>, table: string, row: 
   }
 }
 export interface FeedItem { key: string; sourceType: string; sourceId: string; at: number; record: Record<string, unknown>; operationId?: string }
+export function activityFeedSelection(d: Record<string, unknown>): Select {
+  const zone = String(d.timeZone || 'Asia/Shanghai')
+  return {
+    where: { deleted: 0, ...(d.category ? { category: String(d.category) } : {}) },
+    from: d.from == null ? undefined : parseTime(d.from, zone),
+    to: d.to == null ? undefined : rangeEnd(d.to, zone),
+    timeField: 'occurredAt',
+    q: text(d.q, 120),
+    sort: '-occurredAt,localId',
+  }
+}
+export function activityFeedItem(h: Pick<PersonalHost, 'can'>, activity: Row): FeedItem {
+  return {
+    key: activity.sourceTable && activity.sourceId ? activity.sourceTable + ':' + activity.sourceId : 'activity:' + activity.id,
+    sourceType: 'activity',
+    sourceId: activity.id,
+    at: Number(activity.occurredAt),
+    operationId: String(activity.sourceOperationId || ''),
+    record: projectRecord(h, 'activities', activity),
+  }
+}
 export function eventFeed(h: PersonalHost, d: Record<string, unknown>, take: number): FeedItem[] {
-  const from = d.from == null ? undefined : parseTime(d.from, String(d.timeZone || 'Asia/Shanghai')), to = d.to == null ? undefined : rangeEnd(d.to, String(d.timeZone || 'Asia/Shanghai'))
+  const activitySelection = activityFeedSelection(d), { from, to } = activitySelection
   let ids: string[] | undefined
   const filterRefs = [...(d.contactId ? [{ table: 'customers', id: String(d.contactId) }] : []), ...(d.topicId ? [{ table: 'projects', id: String(d.topicId) }] : [])]
   for (const filterRef of filterRefs) {
@@ -364,7 +395,7 @@ export function eventFeed(h: PersonalHost, d: Record<string, unknown>, take: num
     ids = ids ? ids.filter(id => matched.includes(id)) : matched
   }
   const out: FeedItem[] = []
-  const activitySelection:Select={where:{deleted:0,...(d.category?{category:String(d.category)}:{})},ids,from,to,timeField:'occurredAt',q:text(d.q,120),sort:'-occurredAt,localId'}
+  activitySelection.ids = ids
   const boundedActivities=!!h.groupedFinance || d.sourceType==='activity'
   const matchingActivities = h.can('activities') && (!ids || ids.length) ? h.select('activities', {...activitySelection,projection:boundedActivities?'list':'identity',limit:boundedActivities?take:20001}) : []
   if (matchingActivities.length > 20000) fail('LIMIT_EXCEEDED', '事件范围超过两万条，请缩小日期')
@@ -375,7 +406,7 @@ export function eventFeed(h: PersonalHost, d: Record<string, unknown>, take: num
   for (const selectedActivity of selected) {
     const a=displayedById.get(selectedActivity.id)!
     if(!a)continue
-    out.push({ key: a.sourceTable && a.sourceId ? a.sourceTable + ':' + a.sourceId : 'activity:' + a.id, sourceType: 'activity', sourceId: a.id, at: Number(a.occurredAt), operationId: String(a.sourceOperationId || ''), record: projectRecord(h, 'activities', a) })
+    out.push(activityFeedItem(h, a))
   }
   if (d.sourceType !== 'activity' && !d.category && h.can('todos')) {
     const taskIds = filterRefs.length ? taskRows(h, { ...d, status: 'all' }).map(r => r.id) : undefined

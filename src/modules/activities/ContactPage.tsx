@@ -6,8 +6,8 @@ import type { Customer } from '@/db/types'
 import { Avatar, Button, Card } from '@/design-system/ui'
 import { Icon } from '@/design-system/Icon'
 import CustomerFormDrawer from '@/modules/crm/CustomerFormDrawer'
+import { useContactHeatFor } from '@/modules/crm/contactHeat'
 import { FeedList } from './FeedList'
-import CapturePanel from './CapturePanel'
 import EntityPicker from './EntityPicker'
 import MutationPanel from './MutationPanel'
 import { moneyLabel, recordPath } from '@/shared/records'
@@ -15,6 +15,7 @@ export default function ContactPage() {
   const { id } = useParams(),
     query = usePersonalQuery('get_contact_context', { id }),
     customer = useRecord<Customer>('customers', id),
+    heat = useContactHeatFor(id),
     [editing, setEditing] = useState(false),
     [deleting, setDeleting] = useState(false),
     [merging, setMerging] = useState(false),
@@ -29,6 +30,7 @@ export default function ContactPage() {
     tasks = query.data?.commitments as { items: Value[]; truncated: boolean } | undefined,
     finance = query.data?.finance as
       { totals: Record<string, { incomeMinor: number; expenseMinor: number }> } | undefined
+  const timelinePath = recordPath('customers', id) + '/timeline'
   return (
     <div className="mx-auto max-w-[1200px] space-y-5">
       {query.error ? <p role="alert">{query.error}</p> : null}
@@ -45,6 +47,11 @@ export default function ContactPage() {
                 <p className="mt-1 text-sm text-on-surface-variant">
                   {String(contact.company || '个人联系人')}
                 </p>
+                {heat ? (
+                  <p className="mt-2 text-sm text-on-surface-variant">
+                    {heat.tagCount} 个标签 · {heat.eventCount} 个关联事件
+                  </p>
+                ) : null}
               </div>
               <Button
                 icon="edit"
@@ -56,7 +63,7 @@ export default function ContactPage() {
               </Button>
             </div>
             <nav className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-outline-variant/30 pt-4 text-sm font-medium text-primary">
-              <Link to={'/timeline?contactId=' + encodeURIComponent(id!)}>联系人时间线</Link>
+              <Link to={timelinePath}>联系人时间线</Link>
               <Link to={'/graph?table=customers&id=' + encodeURIComponent(id!)}>关系图谱</Link>
               <Link to="/crm">全部联系人</Link>
             </nav>
@@ -67,16 +74,17 @@ export default function ContactPage() {
                 <Icon name="timeline" className="text-primary" />
                 近期事件
               </h2>
-              <FeedList items={recent?.items || []} />
+              {recent?.items.length ? <FeedList items={recent.items} /> : (
+                <p className="text-sm text-on-surface-variant">暂时没有关联事件。</p>
+              )}
               {recent?.truncated ? (
                 <Link
                   className="text-primary"
-                  to={'/timeline?contactId=' + encodeURIComponent(id!)}
+                  to={timelinePath}
                 >
                   继续查看事件
                 </Link>
               ) : null}
-              <CapturePanel contactId={id} />
             </section>
             <section className="min-w-0 space-y-4 text-sm">
               <Card className="space-y-3 p-5">
@@ -98,12 +106,6 @@ export default function ContactPage() {
                   to={'/records?table=todos&contactId=' + encodeURIComponent(id!)}
                 >
                   {tasks?.truncated ? '继续查看全部相关承诺' : '全部相关承诺'}
-                </Link>
-                <Link
-                  className="block text-primary"
-                  to={'/timeline?contactId=' + encodeURIComponent(id!)}
-                >
-                  查看来源与执行变化
                 </Link>
               </Card>
               <Card className="space-y-3 p-5">
@@ -148,7 +150,6 @@ export default function ContactPage() {
                 >
                   完整联系方式、关系与历史
                 </Link>
-                <p className="text-sm text-outline">公司与商务资料均为可选；健康分只作辅助。</p>
               </Card>
               <Button variant="ghost" onClick={() => setMerging((v) => !v)}>
                 合并重复联系人

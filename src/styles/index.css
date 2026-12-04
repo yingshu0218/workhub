@@ -16,6 +16,8 @@
 
   --color-primary: #004ac6;
   --color-on-primary: #ffffff;
+  /* 悬停色延续当前文字的对比度，避免鲜亮的主题容器色降低可读性。 */
+  --color-primary-hover: color-mix(in srgb, var(--color-primary) 88%, #000000);
   --color-primary-container: #2563eb;
   --color-on-primary-container: #eeefff;
   --color-primary-fixed: #dbe1ff;
@@ -97,6 +99,7 @@
 
 /* ===== 深浅模式（Phase 6 系统设置）：工具类引用 var(--color-*)，.dark 覆盖变量即全局换肤 ===== */
 .dark {
+  --color-primary-hover: color-mix(in srgb, var(--color-primary) 88%, #ffffff);
   --color-surface: #0b1220;
   --color-on-surface: #e4e9f5;
   --color-on-surface-variant: #a3aec4;
@@ -182,7 +185,7 @@ body {
 }
 
 .btn-primary {
-  @apply inline-flex items-center gap-1.5 rounded-lg bg-primary font-medium text-on-primary transition-all hover:bg-primary-container disabled:pointer-events-none disabled:opacity-50;
+  @apply inline-flex items-center gap-1.5 rounded-lg bg-primary font-medium text-on-primary transition-all hover:bg-primary-hover disabled:pointer-events-none disabled:opacity-50;
   box-shadow: var(--skin-shadow-btn, none);
 }
 
@@ -191,7 +194,11 @@ body {
 }
 
 .input {
-  @apply w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-[0.9643rem] outline-none transition-shadow focus:border-primary focus:shadow-[0_0_0_3px_rgba(37,99,235,0.15)];
+  @apply w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-[0.9643rem] outline-none transition-shadow focus:border-primary;
+}
+
+.input:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 
 .nav-item {

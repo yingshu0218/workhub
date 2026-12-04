@@ -6,23 +6,18 @@ export default function EntityPicker({
   value,
   onChange,
   label,
+  timeline = false,
 }: {
   table: 'customers' | 'projects'
   value: string
   onChange: (id: string) => void
   label: string
+  timeline?: boolean
 }) {
   const [text, setText] = useState('')
-  const search = usePersonalQuery(
-    table === 'customers' ? 'resolve_contacts' : 'resolve_topics',
-    { query: text },
-    !!text.trim(),
-  )
-  const selected = usePersonalQuery(
-    table === 'customers' ? 'resolve_contacts' : 'resolve_topics',
-    { id: value },
-    !!value,
-  )
+  const resolver = table === 'projects' ? 'resolve_topics' : timeline ? 'resolve_timeline_contacts' : 'resolve_contacts'
+  const search = usePersonalQuery(resolver, { query: text }, !!text.trim())
+  const selected = usePersonalQuery(resolver, { id: value }, !!value)
   const choices = (search.data?.candidates || []) as Value[],
     current = (selected.data?.candidates as Value[] | undefined)?.[0]
   return (

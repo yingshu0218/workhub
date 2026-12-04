@@ -50,13 +50,7 @@ export const EVENT_DECLARATIONS = {
     'crm_addInteraction',
   ),
   // ───── 本地事件（UI 状态联动；不进 agent 契约） ─────
-  'focus:completed': localEvent(z.object({ minutes: z.number() })),
-  'quicknote:convert': localEvent(
-    z.object({ quickNoteId: z.string(), to: z.enum(['todo', 'note']) }),
-  ),
   'settings:changed': localEvent(z.object({ settings: z.custom<Settings>(() => true) })),
-  /** 模块配置变更（Issue #34 亲密度配置走 moduleConfigs 同步表，消费端实时应用） */
-  'moduleConfig:changed': localEvent(z.object({ key: z.string() })),
 } as const
 
 export type EventName = keyof typeof EVENT_DECLARATIONS

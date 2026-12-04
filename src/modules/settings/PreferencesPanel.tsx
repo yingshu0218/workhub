@@ -9,13 +9,12 @@ import { ShortcutsTab } from './ShortcutsTab'
 const TABS = [
   ['appearance', '外观与主题'],
   ['density', '色彩与密度'],
-  ['typography', '字体与排版'],
   ['shortcuts', '通用与快捷键'],
 ]
-export default function PreferencesPanel() {
-  const [tab, setTab] = useState('appearance'),
-    [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS),
-    [error, setError] = useState('')
+
+function usePreferences() {
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
+  const [error, setError] = useState('')
   useEffect(() => {
     let active = true
     void settingsRepo
@@ -36,6 +35,22 @@ export default function PreferencesPanel() {
       .then(setSettings)
       .catch((e) => setError(String(e)))
   }
+  return { settings, save, error }
+}
+
+export function TypographyPreferences() {
+  const { settings, save, error } = usePreferences()
+  return (
+    <div className="space-y-4">
+      {error ? <p role="alert">{error}</p> : null}
+      <TypographyTab settings={settings} save={save} />
+    </div>
+  )
+}
+
+export default function PreferencesPanel() {
+  const [tab, setTab] = useState('appearance')
+  const { settings, save, error } = usePreferences()
   return (
     <div className="space-y-4">
       <nav className="flex flex-wrap gap-2" aria-label="外观与偏好分组">
@@ -186,9 +201,6 @@ export default function PreferencesPanel() {
 
       {/* ── 色彩与密度 ── */}
       {tab === 'density' && <DensityTab settings={settings} save={save} />}
-
-      {/* ── 字体与排版 ── */}
-      {tab === 'typography' && <TypographyTab settings={settings} save={save} />}
 
       {/* ── 通用与快捷键 ── */}
       {tab === 'shortcuts' && <ShortcutsTab settings={settings} save={save} />}

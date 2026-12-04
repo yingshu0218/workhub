@@ -60,7 +60,7 @@ type LinkRow = {
 /** 行类型别名（mustExist 泛型绑定用；与 db/types 定义同源，不做二次建模） */
 type ProjectRow = Project
 type NoteRow = Note
-import { resolveEntity, type ResolveResult } from './resolver'
+import { resolveEntity } from './resolver'
 import { createLedger, recordTransaction } from '@/domain'
 import {
   linkLinkSchema,
@@ -274,7 +274,7 @@ export async function crm_createCustomer(input: unknown): Promise<AgentOpResult>
  *
  * lastContactAt 口径（对齐 UI 现状，§9.4 同源原则）：
  * `saveInteractionAndTouchCustomer` 是**无条件** `lastContactAt = interaction.at`（非 max），
- * 而 UI 两个入口（CustomerDetailPage / ProjectDetailPage）都传 `Date.now()`，碰不到「打回过去」。
+ * 项目跟进传 `Date.now()`；Agent 补录可提供实际发生时间。
  * 外部 Agent 补录历史沟通时若传过去时间，会把 `lastContactAt` 打回过去 ——
  * 直接让「客户久未跟进提醒」（notifications.customerStaleAlert）永久静默。
  * 故工具层显式对齐 UI：**日志时间可回溯（at 原样落库），但不允许把 lastContactAt 拉回过去**。
@@ -317,7 +317,7 @@ export async function crm_addInteraction(input: unknown): Promise<AgentOpResult>
   return ok({ interactionId: id, at, lastContactAt: touchAt })
 }
 
-/** crm_addRelation：双向落两侧（v0.2 裁决：A/B 两侧 relations[] 各写一条） */
+/** 旧 CRM 参数和回执沿用原契约，建联走同一事务。 */
 export async function crm_addRelation(input: unknown): Promise<AgentOpResult> {
   const parsed = parseOrError(addRelationSchema, input)
   if (!parsed.ok) return parsed
@@ -338,7 +338,9 @@ export async function crm_addRelation(input: unknown): Promise<AgentOpResult> {
   } catch (e) {
     const msg = (e as Error).message
     if (msg.includes('不能与自身')) return err('不能与自身建立关系')
-    if (msg.includes('not found')) return err('客户不存在：请先用 resolveEntity 确认双方客户')
+    if (msg.includes('not found') || msg.includes('端点不存在')) {
+      return err('客户不存在：请先用 resolve_contacts 或 resolveEntity 确认双方客户')
+    }
     throw e
   }
 }
@@ -347,7 +349,7 @@ export async function crm_addRelation(input: unknown): Promise<AgentOpResult> {
  * todo_createTodo：建待办。
  *
  * 正文口径（Issue #148 后续）：schema 已把 `content` / `title` / `desc` 折成单一正文并
- * 走 `splitTodoText` 推导标题 —— 与 UI 表单、速记转待办共用同一实现，
+ * 走 `splitTodoText` 推导标题，与 UI 表单共用同一实现，
  * 保证「谁建的待办」都满足 `title = 正文首行` 这条隐含约束（消除 UI 打开保存被静默归一化）。
  */
 export async function todo_createTodo(input: unknown): Promise<AgentOpResult> {
@@ -586,7 +588,7 @@ export async function todo_deleteTodo(input: unknown): Promise<AgentOpResult> {
   })
 }
 
-/** crm_updateCustomer：编辑客户档案（含关系档位；relations 仍走 crm_addRelation） */
+/** crm_updateCustomer：编辑客户档案，关系维护走 link_link。 */
 export async function crm_updateCustomer(input: unknown): Promise<AgentOpResult> {
   const parsed = parseOrError(updateCustomerSchema, input)
   if (!parsed.ok) return parsed
@@ -599,21 +601,8 @@ export async function crm_updateCustomer(input: unknown): Promise<AgentOpResult>
   for (const k of ['name', 'company', 'title', 'decisionLevel', 'tags', 'phone', 'wechat', 'email', 'address'] as const) {
     if (d[k] !== undefined) (patch as Record<string, unknown>)[k] = d[k]
   }
-  // 关系档位：显式 null = 清除手动档位（交算法兜底，Issue #108 单一来源口径）
-  if (d.intimacyLevel !== undefined) {
-    patch.intimacy =
-      d.intimacyLevel === null
-        ? undefined
-        : { level: d.intimacyLevel, updatedAt: Date.now() }
-  }
-
   const { customerRepo } = await import('@/repositories')
-  const { intimacy: _dropIntimacy, ...rest } = prev
-  await customerRepo.put({
-    ...rest,
-    ...patch,
-    ...(patch.intimacy ? { intimacy: patch.intimacy } : {}),
-  } as Customer)
+  await customerRepo.put({ ...prev, ...patch })
   return ok({ customerId: d.customerId, updated: Object.keys(patch) })
 }
 
@@ -936,75 +925,44 @@ export async function project_deleteProject(input: unknown): Promise<AgentOpResu
  * 投影白名单与条数上限在 `reads.ts` 落实，本层只做校验 + 信封包装。
  * ------------------------------------------------------------------------- */
 
-/** 包装读工具：schema 校验 → 返回 items/count/truncated 信封 */
-async function wrapRead<S extends z.ZodTypeAny>(
+function readTool<S extends z.ZodTypeAny>(
+  name: string,
   schema: S,
-  fn: (input: z.output<S>) => Promise<ReadResult>,
-  input: unknown,
-): Promise<AgentOpResult> {
-  const parsed = parseOrError(schema, input ?? {})
-  if (!parsed.ok) return parsed
-  const r = await fn(parsed.data)
-  return ok({ items: r.items, count: r.count, truncated: r.truncated })
-}
-
-/** searchEntities：跨实体检索（6 实体投影，notes 走字段裁剪） */
-export function agent_searchEntities(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(searchEntitiesSchema, searchEntities, input)
-}
-
-/** getCustomer：单客户档案（不含 relations 全量与附件） */
-export function agent_getCustomer(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(getCustomerSchema, getCustomer, input)
-}
-
-/** listTransactions：账目查询（投影白名单 + 上限 50） */
-export function agent_listTransactions(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listTransactionsSchema, listTransactions, input)
-}
-
-/** listLedgers：账本清单 */
-export function agent_listLedgers(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listLedgersSchema, listLedgers, input)
-}
-
-/** listHabits：有界历史习惯记录，仅供读取。 */
-export function agent_listHabits(input: unknown): Promise<AgentOpResult> {
-  // 2026-10-26 审计：此处原为内联 `z.object({}).strict()`，与 reads.ts 的 listHabitsSchema
-  // 内容等价但**不是同一实例** —— 同一契约两份实现，改一处漏一处时 AI 侧校验会静默分叉
-  // （历史同类事故见 skillSource.ts 顶部「抄一份简化实现」复盘）。统一引用单一事实源。
-  return wrapRead(listHabitsSchema, listHabits, input)
-}
-
-/** listProjects：项目清单（P2 动作扩面） */
-export function agent_listProjects(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listProjectsSchema, listProjects, input)
-}
-
-/** listNotes：笔记清单（不含 markdown 正文） */
-export function agent_listNotes(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listNotesSchema, listNotes, input)
-}
-
-/** listNoteFolders：笔记文件夹清单 */
-export function agent_listNoteFolders(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listNoteFoldersSchema, listNoteFolders, input)
-}
-
-/** listLinks：关联查询读工具入口（关联层 P4） */
-export function agent_listLinks(input: unknown): Promise<AgentOpResult> {
-  return wrapRead(listLinksSchema, listLinks, input)
+  read: (input: z.output<S>) => Promise<ReadResult>,
+) {
+  return {
+    risk: TOOL_RISK[name],
+    schema,
+    async run(input: unknown): Promise<AgentOpResult> {
+      const parsed = parseOrError(schema, input ?? {})
+      if (!parsed.ok) return parsed
+      const { items, count, truncated } = await read(parsed.data)
+      return ok({ items, count, truncated })
+    },
+  }
 }
 
 /** resolveEntity：读工具入口（薄包装，实现在 resolver.ts 保持可独立测试） */
-export async function agent_resolveEntity(input: unknown): Promise<AgentOpResult> {
+async function agent_resolveEntity(input: unknown): Promise<AgentOpResult> {
   const parsed = parseOrError(resolveEntitySchema, input)
   if (!parsed.ok) return parsed
   const r = await resolveEntity(parsed.data.query, parsed.data.type)
   return ok({ ...r } as unknown as Record<string, unknown>)
 }
 
-export type { ResolveResult }
+/** 浏览器兼容桥和服务端兼容读共用一份校验、投影和运行入口。 */
+export const LEGACY_READ_TOOLS = {
+  resolveEntity: { risk: TOOL_RISK.resolveEntity, schema: resolveEntitySchema, run: agent_resolveEntity },
+  searchEntities: readTool('searchEntities', searchEntitiesSchema, searchEntities),
+  getCustomer: readTool('getCustomer', getCustomerSchema, getCustomer),
+  listTransactions: readTool('listTransactions', listTransactionsSchema, listTransactions),
+  listLedgers: readTool('listLedgers', listLedgersSchema, listLedgers),
+  listHabits: readTool('listHabits', listHabitsSchema, listHabits),
+  listProjects: readTool('listProjects', listProjectsSchema, listProjects),
+  listNotes: readTool('listNotes', listNotesSchema, listNotes),
+  listNoteFolders: readTool('listNoteFolders', listNoteFoldersSchema, listNoteFolders),
+  listLinks: readTool('listLinks', listLinksSchema, listLinks),
+} as const
 
 /**
  * 统一调度入口（桥唯一调用面）：先过白名单闸门，再按工具名分发。
@@ -1045,7 +1003,7 @@ const LINK_ENDPOINT_TABLE = {
  * link_link：建立原子间关联（关联层 P4）。只开放 related / relation ——
  * mention 由笔记保存按正文 diff 托管、attachment 由凭证流程托管，外部建了会被
  * 下一次保存剪掉（开放只会打架）。落库走 linkAtoms：端点存活前置校验（幽灵纪律③）、
- * 幂等（确定性 id 覆盖盖章）、canonical 排序（relation 任一端发起同一条）。
+ * 确定性 ID 判重，relation 任一端发起都保留同一条明确关系的来源。
  */
 export async function link_link(input: unknown): Promise<AgentOpResult> {
   const parsed = parseOrError(linkLinkSchema, input)
@@ -1136,16 +1094,7 @@ export const AGENT_TOOLS = {
   'note_deleteNote': { risk: TOOL_RISK['note_deleteNote'], schema: deleteNoteSchema, run: note_deleteNote },
   'crm_deleteCustomer': { risk: TOOL_RISK['crm_deleteCustomer'], schema: deleteCustomerSchema, run: crm_deleteCustomer },
   'project_deleteProject': { risk: TOOL_RISK['project_deleteProject'], schema: deleteProjectSchema, run: project_deleteProject },
-  'resolveEntity': { risk: TOOL_RISK['resolveEntity'], schema: resolveEntitySchema, run: agent_resolveEntity },
-  'searchEntities': { risk: TOOL_RISK['searchEntities'], schema: searchEntitiesSchema, run: agent_searchEntities },
-  'getCustomer': { risk: TOOL_RISK['getCustomer'], schema: getCustomerSchema, run: agent_getCustomer },
-  'listTransactions': { risk: TOOL_RISK['listTransactions'], schema: listTransactionsSchema, run: agent_listTransactions },
-  'listLedgers': { risk: TOOL_RISK['listLedgers'], schema: listLedgersSchema, run: agent_listLedgers },
-  'listHabits': { risk: TOOL_RISK['listHabits'], schema: listHabitsSchema, run: agent_listHabits },
-  'listProjects': { risk: TOOL_RISK['listProjects'], schema: listProjectsSchema, run: agent_listProjects },
-  'listNotes': { risk: TOOL_RISK['listNotes'], schema: listNotesSchema, run: agent_listNotes },
-  'listNoteFolders': { risk: TOOL_RISK['listNoteFolders'], schema: listNoteFoldersSchema, run: agent_listNoteFolders },
-  'listLinks': { risk: TOOL_RISK['listLinks'], schema: listLinksSchema, run: agent_listLinks },
+  ...LEGACY_READ_TOOLS,
 } as const
 
 /**

@@ -96,10 +96,10 @@ export interface Workspace extends SyncMeta {
  * 客户间语义关系（Issue #22）：弱引用，targetId 必须指向现存客户，
  * UI 只允许从已有客户列表选择，杜绝画布悬挂边（同 deleteCustomerCascade 注释的崩溃根因）
  */
-/** 关系归类维度（Issue #34）：图谱连线的展示分组/着色/筛选用，不做业务证据溯源 */
+/** 联系人明确关系的归类，参与关系键判重。证据使用 link 的来源字段。 */
 export type RelationCategory = 'project' | 'event' | 'finance' | 'person' | 'other'
 
-/** 各归类的展示名与图谱边配色（buildRelationLinks / GraphCanvas / CustomerFormDrawer 共用） */
+/** 联系人表单用此表展示关系归类名称。 */
 export const RELATION_CATEGORIES: { id: RelationCategory; name: string; color: string }[] = [
   { id: 'project', name: '项目', color: '#6d43c4' },
   { id: 'event', name: '事件', color: '#0065b8' },
@@ -119,16 +119,7 @@ export interface CustomerRelation {
   category?: RelationCategory
 }
 
-/**
- * 客户档案。
- *
- * 原手动 `tier`（S/A/B/潜在 四档分层）已删除，分层语义**合并进健康分 `intimacy`**：
- * 两者本是重叠的两套分层，而健康分那套是自动算的（4 因子加权 + 手动可锁定），
- * 保留手动那套只增加复杂度。
- *
- * 注：服务端 `customers` 集合**从来没有过 tier 列**（PB 对未声明字段静默丢弃），
- * 所以线上该字段一直是空的、按它分组与统计恒为 0 —— 删除不涉及任何服务端变更。
- */
+/** 客户档案与兼容迁移后保留的历史字段。 */
 export interface Customer extends SyncMeta {
   id: string
   name: string
@@ -152,7 +143,7 @@ export interface Customer extends SyncMeta {
    * 多端并发加关系按条 LWW 合流（mergeRemote 的并集特例退役）。服务端旧列保留供
    * 老客户端降级，pull 侧剥旧键 + 派生 link（legacyLinkSpecs）。
    */
-  /** 亲密度手动档（Issue #34）：内嵌可选字段零迁移；缺省=未设置=走算法兜底 */
+  /** 历史档位数据用于旧库导出与黑名单识别。 */
   intimacy?: CustomerIntimacy
   // 手动分组归属已迁 links（v16，kind='member' → customerGroups）：读侧 crm/hooks#useCustomerGroupIdOf、
   // 写侧 setCustomerGroup —— rule 组保持标签视图（裁决 C，无存储成员）
@@ -161,13 +152,10 @@ export interface Customer extends SyncMeta {
 /**
  * 客户沟通日志 / 项目进展流水（两种用途共用一表，靠 customerId / projectId 区分归属）。
  *
- * 原 `type`（电话/会议/邮件/拜访/跟进/小结/其他）已移除。理由：它只被用作**展示标签与 AI 写入枚举**，
- * 从未进入任何计算口径 —— 健康分只看近 90 天条数（`buildScoreInputFromRows` 的 `.length`）、
- * 时间轴筛选只分沟通/财务/事件三档，全仓无任何按类型聚合。属于「有维护成本、零消费价值」的字段，
- * 且每加一个类型要同时改联合类型 + 图标表 + zod 枚举三处。
+ * 历史沟通类型列保留在旧库中，当前事件以活动分类展示。
  *
  * 服务端（PB `interactions.type`）与本地库的历史列**保留不删**（不触发 schema 升级、历史值不丢），
- * 应用层不再读写它 —— 与 customers 遗留的 healthScore/industry/stage 同类处理。
+ * 应用层不再读写它。
  */
 export interface Interaction extends SyncMeta {
   id: string
@@ -252,7 +240,6 @@ export interface Todo extends SyncMeta {
   /**
    * 三态（Issue #74 收窄为两态，Issue #128 扩入 'voided'「已作废」）：
    * - 'todo' 未完成（新建缺省态，弹窗不给状态选择）/ 'done' 已完成 / 'voided' 已作废（事项终止，记录保留可恢复，区别于软删）
-   * - 原 'doing' 为死枚举已移除，「专注中」是 focus store 运行时状态不落库
    */
   status: 'todo' | 'done' | 'voided'
   customerId?: string
@@ -520,11 +507,11 @@ export interface SettingsSync {
 }
 
 /**
- * 笔记模块本地偏好（快速记录便签：默认速记目录）
+ * 笔记模块本地偏好。
  * 仅存本地不进同步（settingsRepo singleton），notes 段随 Settings 一起持久化。
  */
 export interface SettingsNotes {
-  /** 侧栏快速便签保存笔记时的默认目录；缺省 undefined = 落「未归档」根层 */
+  /** 首页新建笔记的默认目录。缺省为未归档。 */
   defaultFolderId?: string
 }
 
@@ -607,112 +594,14 @@ export const DEFAULT_SETTINGS: Settings = {
   ai: { bridgeEnabled: false },
 }
 
-// ─────────────────────────── 客户亲密度体系（Issue #34 收敛稿） ───────────────────────────
-
-/**
- * 亲密度等级（Issue #34 收敛稿：7 档 = 5 档信任轴 T1~T5 + 2 档隔离态 I6/I7）。
- * key 是 code 级常量、永不增删改名（改名零迁移的前提）；显示名/描述走 moduleConfigs 配置。
- * T 档可参与算法兜底推导；I 档是用户主动降级的意愿信号，算法永不给出。
- */
-export type IntimacyLevel = 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'I6' | 'I7'
-
-/** 亲密度 7 档固定 key 顺序（设置页/选择器渲染顺序，T1→I7） */
-export const INTIMACY_LEVELS: IntimacyLevel[] = ['T1', 'T2', 'T3', 'T4', 'T5', 'I6', 'I7']
-
-/** 信任轴（可被算法兜底分档）与隔离态（只能人工设置）的划分 */
-export const isIntimacyTrustLevel = (l: IntimacyLevel) => l.startsWith('T')
-
-/**
- * 图谱档位视觉映射（Issue #34；2026-10-14 收窄）：
- * 原 `radius` 已移除 —— 节点尺寸改为**全局统一**（`graph/presentation.NODE_RADIUS`），
- * 档位不再编码成大小，只编码**颜色**（`ring` 保留原样，此处此前就没有消费点）。
- */
-export const INTIMACY_VISUAL: Record<
-  IntimacyLevel,
-  { color: string; ring: string }
-> = {
-  T1: { color: '#004ac6', ring: '#004ac6' },
-  T2: { color: '#004ac6', ring: '#5a7fd6' },
-  T3: { color: '#0065b8', ring: '#7fa8d6' },
-  T4: { color: '#6f7987', ring: '#a8b0bd' },
-  T5: { color: '#8a94a6', ring: '#c3c9d4' },
-  I6: { color: '#9a9096', ring: '#c9c1c5' },
-  I7: { color: '#ba1a1a', ring: '#e0a9a8' },
-}
-
-/** 亲密度等级配置行（名称/判据描述可编辑，key 固定） */
-export interface IntimacyLevelConfig {
-  key: IntimacyLevel
-  name: string
-  desc: string
-}
-
-/** 黑名单（I7）全局屏蔽开关矩阵（Issue #34 审计口径：默认只开图谱隐藏，副作用渐进开放） */
-/**
- * 黑名单（I7）在各功能面的屏蔽矩阵。
- * ⚠️ 2026-10-14 用户裁决：**画布已与健康分彻底解耦** —— 原来的 `hideInGraph` 场景已删除
- * （画布不再屏蔽任何客户，节点的存在与外观都不受档位影响），剩三个面向「查找/录入」的场景。
- */
-export interface ModuleConfigBlacklist {
-  /** 全局搜索 / ⌘K 屏蔽 */
-  hideInSearch: boolean
-  /** 新建业务单据客户选择器不可选 */
-  excludeFromPicker: boolean
-  /** 时间线/列表隐藏（仅档案可见） */
-  hideInTimeline: boolean
-}
-
-/** 算法兜底配置：4 因子权重 + 切档阈值（Issue #34 收敛稿默认 30/30/20/20；85/70/50） */
-export interface ModuleConfigIntimacyAlgorithm {
-  /** 算法兜底总开关（手动设置始终最优先） */
-  enabled: boolean
-  weights: { contact: number; finance: number; todo: number; project: number }
-  /** 切档阈值（单调递减约束：t2 > t3 > t4；算法最多推到 T2，永不给出 T1/I6/I7） */
-  thresholds: { t2: number; t3: number; t4: number }
-}
-
-/** moduleConfigs 表 crm.intimacy 记录的 payload（key 寻址，每模块一条，随同步多端一致） */
-export interface ModuleConfigIntimacy {
-  levels: IntimacyLevelConfig[]
-  blacklist: ModuleConfigBlacklist
-  algorithm: ModuleConfigIntimacyAlgorithm
-}
-
-/** moduleConfigs 表记录：SyncMeta 全量同步元数据，id 即配置 key（如 'crm.intimacy'） */
+/** crm.intimacy 保留原载荷给历史可见性规则与数据导出。 */
 export interface ModuleConfig extends SyncMeta {
   id: string
   payload: unknown
 }
 
-/** crm.intimacy 默认配置（收敛稿默认值；levels 命名取 Issue #34 已收敛命名） */
-export const DEFAULT_INTIMACY_CONFIG: ModuleConfigIntimacy = {
-  levels: [
-    { key: 'T1', name: '核心', desc: '100% 信任，托付底线的事也放心' },
-    { key: 'T2', name: '信赖', desc: '大多数情况下可信任，有事第一时间想起' },
-    { key: 'T3', name: '合作', desc: '可以共事，有过成功协作' },
-    { key: 'T4', name: '一般', desc: '关系一般，合作慎重' },
-    { key: 'T5', name: '照面', desc: '只是有打过照面，无实质往来' },
-    { key: 'I6', name: '疏远', desc: '不想有交集，主动回避' },
-    { key: 'I7', name: '黑名单', desc: '明确拉黑，按屏蔽开关全局规避' },
-  ],
-  blacklist: {
-    hideInSearch: false,
-    hideInTimeline: false,
-    excludeFromPicker: false,
-  },
-  algorithm: {
-    enabled: true,
-    weights: { contact: 30, finance: 30, todo: 20, project: 20 },
-    thresholds: { t2: 85, t3: 70, t4: 50 },
-  },
-}
-
-/** moduleConfigs 的 crm.intimacy 配置 key（幂等寻址，全库一条） */
-export const INTIMACY_CONFIG_ID = 'crm.intimacy'
-
-/** 客户亲密度手动档：手动设置后锁定、算法分不参与；note 记原因、updatedAt 留痕可审计 */
-export interface CustomerIntimacy {
-  level: IntimacyLevel
+interface CustomerIntimacy {
+  level: 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'I6' | 'I7'
   note?: string
   updatedAt: number
 }

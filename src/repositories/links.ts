@@ -26,20 +26,30 @@ export type { LinkEndpoint } from './linkId'
 
 export const linkRepo = createRepository<Link>('links')
 
+interface LinkInput {
+  from: LinkEndpoint
+  to: LinkEndpoint
+  kind: LinkKind
+  meta?: LinkMeta
+}
+
 /**
  * 事务内建联原语：盖章 + 落库 + 入队，**不做端点校验**（调用方保证两端记录已在
  * 同一事务内落库或已存在 —— 复合函数如 saveTransactionWithAttachments 在同一事务里
- * 先落实体再建联时，校验反而会误伤刚写入、事务内可见的行）。幂等：确定性 id 覆盖盖章。
+ * 先落实体再建联）。普通关联保留更新语义；已有的明确关系由原记录保留来源。
  */
 export async function putLinkTx(
   tx: StorageTx,
-  input: { from: LinkEndpoint; to: LinkEndpoint; kind: LinkKind; meta?: LinkMeta },
+  input: LinkInput,
   now: number,
-): Promise<string> {
+) {
   const [from, to] = canonicalEndpoints(input.from, input.to, input.kind)
   // buildLinkId 内部做同样的 canonical，保证 id 与落库方向恒一致
   const id = buildLinkId(input.from, input.to, input.kind, input.meta)
+  const isRelation = input.kind === 'relation'
   const prev = await tx.get<Link>('links', id)
+  if (isRelation && prev && !prev.deleted) return { id, deduped: true }
+  const meta = isRelation && prev?.meta ? { ...prev.meta, ...input.meta } : input.meta
   const reviving = prev?.deleted === 1
   await tx.put('links', {
     id,
@@ -48,7 +58,7 @@ export async function putLinkTx(
     toType: to.type,
     toId: to.id,
     kind: input.kind,
-    ...(input.meta ? { meta: input.meta } : {}),
+    ...(meta ? { meta } : {}),
     // 幂等重建沿用首次创建时间（rev 递增但语义是同一条关联）
     createdAt: prev?.createdAt ?? now,
     updatedAt: now,
@@ -60,11 +70,11 @@ export async function putLinkTx(
     ...(reviving ? { restoredAt: now } : prev?.restoredAt ? { restoredAt: prev.restoredAt } : {}),
   } as Link)
   await tx.enqueue('links', id, 'upsert', now)
-  return id
+  return { id, deduped: false }
 }
 
 /**
- * 建立原子间关联（幂等：同语义重复调用 = 覆盖盖章，rev 递增，不产生第二条）。
+ * 显式建联先校验两端存活，再判重或写边，避免悬挂关系被误认成成功。
  *
  * 纪律：
  * - 关联校验前置（幽灵纪律③）：两端必须存在且未删，否则抛可操作错误并整体回滚 ——
@@ -72,12 +82,7 @@ export async function putLinkTx(
  * - kind='relation' 要求 meta.label（关系语义是 id 判重维度，缺失会让多条关系塌缩成一条）；
  * - 禁止自关联（from 与 to 同实体）。
  */
-export async function linkAtoms(input: {
-  from: LinkEndpoint
-  to: LinkEndpoint
-  kind: LinkKind
-  meta?: LinkMeta
-}): Promise<string> {
+async function declareLink(input: LinkInput) {
   const { kind } = input
   if (input.from.type === input.to.type && input.from.id === input.to.id) {
     throw new Error('linkAtoms: 不能与自身建立关联')
@@ -85,8 +90,7 @@ export async function linkAtoms(input: {
   if (kind === 'relation' && !input.meta?.label) {
     throw new Error('linkAtoms: kind=relation 需要 meta.label（关系语义参与判重）')
   }
-  let id = ''
-  await storage.transaction(
+  const result = await storage.transaction(
     [...new Set([input.from.type, input.to.type, 'links', 'syncQueue'])],
     async (tx) => {
       for (const ep of [input.from, input.to]) {
@@ -95,11 +99,31 @@ export async function linkAtoms(input: {
           throw new Error(`linkAtoms: 端点不存在或已删除（${ep.type}:${ep.id}）`)
         }
       }
-      id = await putLinkTx(tx, input, Date.now())
+      return putLinkTx(tx, input, Date.now())
     },
   )
-  storage.requestSync()
-  return id
+  if (!result.deduped) storage.requestSync()
+  return result
+}
+
+export async function linkAtoms(input: LinkInput): Promise<string> {
+  return (await declareLink(input)).id
+}
+
+/** 旧 CRM 返回字段保留，建联和判重与通用工具共用事务。 */
+export async function addCustomerRelation(
+  customerId: string,
+  targetId: string,
+  label: string,
+  category?: LinkMeta['category'],
+): Promise<{ relationId: string; deduped: boolean }> {
+  const { id, deduped } = await declareLink({
+    from: { type: 'customers', id: customerId },
+    to: { type: 'customers', id: targetId },
+    kind: 'relation',
+    meta: { label, ...(category ? { category } : {}) },
+  })
+  return { relationId: id, deduped }
 }
 
 /**

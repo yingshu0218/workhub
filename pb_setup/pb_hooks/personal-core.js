@@ -38,7 +38,10 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
 // src/commands/personal.ts
 var personal_exports = {};
 __export(personal_exports, {
+  LEGACY_CONTACT_PREFERENCES_ID: () => LEGACY_CONTACT_PREFERENCES_ID,
   PERSONAL_ACTION_RISK: () => PERSONAL_ACTION_RISK,
+  activityFeedItem: () => activityFeedItem,
+  activityFeedSelection: () => activityFeedSelection,
   activityLinkId: () => activityLinkId,
   eventFeed: () => eventFeed,
   financeRows: () => financeRows,
@@ -59,6 +62,16 @@ __export(personal_exports, {
   taskSelection: () => taskSelection
 });
 module.exports = __toCommonJS(personal_exports);
+
+// src/commands/retiredFeatures.ts
+var RETIRED_FEATURE_MESSAGE = "FEATURE_RETIRED: \u4E60\u60EF\u6253\u5361\u4E0E\u6210\u5C31\u5956\u676F\u529F\u80FD\u5DF2\u4E0B\u7EBF\uFF1B\u5386\u53F2\u8BB0\u5F55\u4EC5\u4F9B\u8BFB\u53D6\u3001\u5BFC\u51FA\u6216\u56DE\u6536\u7AD9\u6062\u590D/\u6E05\u7406\u3002";
+var LEGACY_CONTACT_PREFERENCES_ID = "crm.intimacy";
+var RETIRED_CONTACT_HEALTH_MESSAGE = "FEATURE_RETIRED: \u8054\u7CFB\u4EBA\u5065\u5EB7\u5206\u5DF2\u4E0B\u7EBF\u3002\u65E7\u6863\u4F4D\u548C\u5C4F\u853D\u8BBE\u7F6E\u4F5C\u4E3A\u5386\u53F2\u4FDD\u7559\u3002";
+function retiredFeatureWriteMessage(table, id) {
+  if (table === "quickNotes") return "FEATURE_RETIRED: \u901F\u8BB0\u529F\u80FD\u5DF2\u4E0B\u7EBF\uFF1B\u5386\u53F2\u8BB0\u5F55\u4EC5\u4F9B\u8BFB\u53D6\u3001\u5BFC\u51FA\u6216\u56DE\u6536\u7AD9\u6062\u590D/\u6E05\u7406\u3002";
+  if (["habits", "habitLogs", "trophies"].includes(table)) return RETIRED_FEATURE_MESSAGE;
+  if (table === "moduleConfigs" && id === LEGACY_CONTACT_PREFERENCES_ID) return RETIRED_CONTACT_HEALTH_MESSAGE;
+}
 
 // src/sync/remoteNormalize.ts
 function sha256ToBase36_15(input) {
@@ -242,6 +255,23 @@ function minorUnits(value) {
   const cents = Number(parts[0]) * 100 + Number(((parts[1] || "") + "00").slice(0, 2));
   if (!Number.isSafeInteger(cents)) return fail("MONEY_RANGE", "\u91D1\u989D\u8D85\u51FA\u5B89\u5168\u6574\u6570\u8303\u56F4");
   return negative ? -cents : cents;
+}
+function validateRetiredFeatureWrite(write, prev) {
+  const next = write.value;
+  if (write.table === "customers" && write.kind === "put" && (next == null ? void 0 : next.intimacy) !== void 0 && stable(next.intimacy) !== stable(prev == null ? void 0 : prev.intimacy)) {
+    throw new Error(RETIRED_CONTACT_HEALTH_MESSAGE);
+  }
+  const message = retiredFeatureWriteMessage(write.table, write.id);
+  if (!message) return;
+  if (write.kind === "delete" && prev) return;
+  if (!prev || !next) throw new Error(message);
+  const deleting = !prev.deleted && next.deleted === 1;
+  const restoring = prev.deleted === 1 && next.deleted === 0 && Number(next.restoredAt) > 0;
+  if (!deleting && !restoring) throw new Error(message);
+  const lifecycle = /* @__PURE__ */ new Set(["rev", "updatedAt", "deleted", "deletedAt", "restoredAt", "trashSnapshot", "tombstonePushed", "synced"]);
+  for (const field of /* @__PURE__ */ new Set([...Object.keys(prev), ...Object.keys(next)])) {
+    if (!lifecycle.has(field) && stable(prev[field]) !== stable(next[field])) throw new Error(message);
+  }
 }
 function financeTotals(rows) {
   var _a;
@@ -621,13 +651,16 @@ function undo(b, d) {
     if (e.redacted || e.action === "purge") fail("REDACTED_NOT_RECOVERABLE", String(e.recordId));
     const table = String(e.tableName), id = String(e.recordId), current = b.get(table, id);
     if (!current || Number(current.rev || 0) !== e.afterRev) fail("DEPENDENCY_CONFLICT", "\u540E\u7EED\u4FEE\u6539\uFF1A" + table + "/" + id);
+    let next;
     if (e.action === "create") {
       dependencies(b, table, id, included);
-      b.put(table, __spreadProps(__spreadValues({}, current), { deleted: 1, deletedAt: b.h.now }));
+      next = __spreadProps(__spreadValues({}, current), { deleted: 1, deletedAt: b.h.now });
     } else {
       const before = object(e.before);
-      b.put(table, __spreadValues(__spreadProps(__spreadValues({}, before), { id, rev: current.rev }), current.deleted && !before.deleted ? { restoredAt: b.h.now } : {}));
+      next = __spreadValues(__spreadProps(__spreadValues({}, before), { id, rev: current.rev }), current.deleted && !before.deleted ? { restoredAt: b.h.now } : {});
     }
+    validateRetiredFeatureWrite({ table, id, kind: "put", value: next }, current);
+    b.put(table, next);
     differences.push({ effectId: e.id, table, id, action: e.action === "create" ? "delete_created" : "restore_previous" });
   }
   b.result = { undoOf: operationId, differences };
@@ -756,8 +789,29 @@ function projectRecord(h, table, row) {
   }
   return __spreadValues(__spreadValues(__spreadValues(__spreadValues(__spreadValues({}, refOf(table, row)), value), truncatedFields.length ? { truncatedFields } : {}), table === "transactions" ? { amountUnit: "minor" } : {}), table === "todos" ? { priorityLabel: todoPriorityFullLabel(row.priority) } : {});
 }
+function activityFeedSelection(d) {
+  const zone = String(d.timeZone || "Asia/Shanghai");
+  return {
+    where: __spreadValues({ deleted: 0 }, d.category ? { category: String(d.category) } : {}),
+    from: d.from == null ? void 0 : parseTime(d.from, zone),
+    to: d.to == null ? void 0 : rangeEnd(d.to, zone),
+    timeField: "occurredAt",
+    q: text(d.q, 120),
+    sort: "-occurredAt,localId"
+  };
+}
+function activityFeedItem(h, activity) {
+  return {
+    key: activity.sourceTable && activity.sourceId ? activity.sourceTable + ":" + activity.sourceId : "activity:" + activity.id,
+    sourceType: "activity",
+    sourceId: activity.id,
+    at: Number(activity.occurredAt),
+    operationId: String(activity.sourceOperationId || ""),
+    record: projectRecord(h, "activities", activity)
+  };
+}
 function eventFeed(h, d, take) {
-  const from = d.from == null ? void 0 : parseTime(d.from, String(d.timeZone || "Asia/Shanghai")), to = d.to == null ? void 0 : rangeEnd(d.to, String(d.timeZone || "Asia/Shanghai"));
+  const activitySelection = activityFeedSelection(d), { from, to } = activitySelection;
   let ids;
   const filterRefs = [...d.contactId ? [{ table: "customers", id: String(d.contactId) }] : [], ...d.topicId ? [{ table: "projects", id: String(d.topicId) }] : []];
   for (const filterRef of filterRefs) {
@@ -766,7 +820,7 @@ function eventFeed(h, d, take) {
     ids = ids ? ids.filter((id) => matched.includes(id)) : matched;
   }
   const out = [];
-  const activitySelection = { where: __spreadValues({ deleted: 0 }, d.category ? { category: String(d.category) } : {}), ids, from, to, timeField: "occurredAt", q: text(d.q, 120), sort: "-occurredAt,localId" };
+  activitySelection.ids = ids;
   const boundedActivities = !!h.groupedFinance || d.sourceType === "activity";
   const matchingActivities = h.can("activities") && (!ids || ids.length) ? h.select("activities", __spreadProps(__spreadValues({}, activitySelection), { projection: boundedActivities ? "list" : "identity", limit: boundedActivities ? take : 20001 })) : [];
   if (matchingActivities.length > 2e4) fail("LIMIT_EXCEEDED", "\u4E8B\u4EF6\u8303\u56F4\u8D85\u8FC7\u4E24\u4E07\u6761\uFF0C\u8BF7\u7F29\u5C0F\u65E5\u671F");
@@ -777,7 +831,7 @@ function eventFeed(h, d, take) {
   for (const selectedActivity of selected) {
     const a = displayedById.get(selectedActivity.id);
     if (!a) continue;
-    out.push({ key: a.sourceTable && a.sourceId ? a.sourceTable + ":" + a.sourceId : "activity:" + a.id, sourceType: "activity", sourceId: a.id, at: Number(a.occurredAt), operationId: String(a.sourceOperationId || ""), record: projectRecord(h, "activities", a) });
+    out.push(activityFeedItem(h, a));
   }
   if (d.sourceType !== "activity" && !d.category && h.can("todos")) {
     const taskIds = filterRefs.length ? taskRows(h, __spreadProps(__spreadValues({}, d), { status: "all" })).map((r) => r.id) : void 0;

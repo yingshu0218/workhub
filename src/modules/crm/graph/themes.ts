@@ -5,19 +5,9 @@ import { eventBus } from '@/shared/eventBus'
 import { settingsRepo } from '@/repositories/localAdmin'
 
 /**
- * 客户关系画布的**主题系统**（2026-10-16 用户拍板）。
- *
- * 设计逻辑：布局/连线/交互零改动，只换一组固定的「语义槽位」颜色——
- * bg（画布背景）/ self / customer / project / income / expense / todo / note /
- * relation / bridge，每槽 {stroke, fill, text}（relation/bridge 无 fill）。
- * 无论切哪套：「我」永远最醒目、类别色板保持相同色相间距（只按底色调明度饱和度）、
- * 文字对比度可读 —— 这就是「不同配色方案只是调整颜色」的可执行含义。
- *
- * 偏好存 `settings.appearance.canvasTheme`（本地偏好，不进同步）；`'auto'` 跟随
- * 应用深浅模式（亮 → morning / 暗 → night），手动选过则固定该套。
- *
- * ⚠️ 渲染层消费方式：主题**不进** useForceGraph 的依赖（切色不重建仿真、节点不乱跳），
- * 颜色在 GraphCanvas 渲染时按 kind 查表上色。
+ * GraphPage 用主题设置画布、标签和关系边的颜色，并按节点类别取填充与描边。
+ * 仿真只依赖节点、边和视口尺寸，切换配色时保留布局。
+ * `settings.appearance.canvasTheme` 是本地偏好，`auto` 随深浅模式切换。
  */
 
 export type CanvasThemeId = 'morning' | 'night' | 'paper' | 'celadon'
@@ -36,7 +26,7 @@ export interface CanvasTheme {
   bg: string
   /** 节点标签主文字色（客户名） */
   label: string
-  /** 节点标签次要文字色（mixed 小节点） */
+  /** 画布主题的次要文字色 */
   labelMuted: string
   self: CanvasThemeSlot
   customer: CanvasThemeSlot
@@ -45,7 +35,7 @@ export interface CanvasTheme {
   expense: CanvasThemeSlot
   todo: CanvasThemeSlot
   note: CanvasThemeSlot
-  /** 客户间关系边（虚线曲线） */
+  /** 关系边颜色，明确关系用虚线展示 */
   relation: { stroke: string; text: string }
   /** 二跳桥接弱边 */
   bridge: { stroke: string; text: string }

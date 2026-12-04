@@ -113,7 +113,7 @@ export function ShortcutsTab({
                 <div className="mb-1.5 text-[0.8571rem] font-medium text-on-surface-variant">
                   启动时默认进入的模块
                 </div>
-                <input className={inputCls} value="工作台专注主页 (Nexus Workbench)" readOnly />
+                <input className={inputCls} value="工作台" readOnly />
               </label>
             </div>
           </Section>
@@ -121,12 +121,11 @@ export function ShortcutsTab({
           <Section
             icon="description"
             title="笔记偏好"
-            desc="侧栏快速便签保存笔记时的默认目录"
             badge="实时生效"
           >
             <label className="block max-w-md">
               <div className="mb-1.5 text-[0.8571rem] font-medium text-on-surface-variant">
-                默认速记目录
+                首页新建笔记的目录
               </div>
               <select
                 className={inputCls}
@@ -146,9 +145,6 @@ export function ShortcutsTab({
                   </option>
                 ))}
               </select>
-              <p className="mt-1.5 text-[0.7857rem] leading-snug text-on-surface-variant">
-                快速便签每次保存会落一条正式笔记到所选目录，未设则落在「未归档」根层。
-              </p>
             </label>
           </Section>
 

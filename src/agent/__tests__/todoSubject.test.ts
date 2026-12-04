@@ -107,13 +107,4 @@ describe('③ 收口后的核心收益：Agent 建的数据在 UI 往返不再�
     expect(roundTrip.desc).toBe(stored.desc)
   })
 
-  it('速记转待办产物同样满足「首行 = 标题」（消除同数据两条路径不同 desc）', async () => {
-    const { captureToTodo } = await import('@/modules/notes/quickCapture')
-    const id = await captureToTodo('单行灵感')
-    const t = (await db.todos.get(id))!
-    expect(t.title).toBe('单行灵感')
-    // desc 含来源行不影响首行口径
-    expect(t.desc.startsWith('单行灵感')).toBe(true)
-    expect(splitTodoText(toTodoText(t))).toEqual({ title: t.title, desc: t.desc })
-  })
 })

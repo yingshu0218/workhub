@@ -1,6 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/db'
-import dayjs from 'dayjs'
 import type { Settings } from '@/db/types'
 
 /**
@@ -103,17 +102,6 @@ export function useRecordState<T extends { id: string; deleted?: 0 | 1 }>(
 /** 自定义查询逃生口（仍走抽象层，不直接暴露 db 给组件） */
 export function useQuery<T>(queryFn: () => Promise<T>, deps: unknown[]): T | undefined {
   return useLiveQuery(queryFn, deps)
-}
-
-/** 今日专注分钟数（focusSessions 本地推导，不参与同步） */
-export function useTodayFocusMinutes(): number {
-  return (
-    useLiveQuery(async () => {
-      const start = dayjs().startOf('day').valueOf()
-      const sessions = await db.focusSessions.where('completedAt').aboveOrEqual(start).toArray()
-      return sessions.reduce((sum, s) => sum + s.minutes, 0)
-    }, []) ?? 0
-  )
 }
 
 /**

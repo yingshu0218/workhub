@@ -3,7 +3,8 @@ import type { Customer, Project } from '@/db/types'
 import { useCollection } from '@/queries/hooks'
 import { Button, Field, Modal, inputCls, useAutoFocus } from '@/design-system/ui'
 import { MatchCombobox } from '@/design-system/MatchCombobox'
-import { hiddenCustomerIds, useIntimacyConfig } from '@/modules/crm/intimacy'
+import { hiddenCustomerIds } from '@/modules/crm/blacklist'
+import { useContactBlacklistSettings } from '@/modules/crm/blacklistHooks'
 import { saveProject } from './hooks'
 import { useFormReset } from '@/shared/useFormReset'
 
@@ -48,7 +49,7 @@ export default function ProjectFormDrawer({
   // 客户候选：挂靠客户打通 CRM（客户详情「名下项目」/ 关系画布「客户→项目」层级）
   const customers = useCollection<Customer>('customers')
   // 黑名单「单据选择器排除」（缺陷 D15）：项目也是单据，挂靠客户同样受同一开关约束
-  const pickerHiddenIds = hiddenCustomerIds(customers, useIntimacyConfig(), 'excludeFromPicker')
+  const pickerHiddenIds = hiddenCustomerIds(customers, useContactBlacklistSettings(), 'excludeFromPicker')
 
   // 打开时重置（收口 C-10）：渲染期重置骨架统一走 useFormReset，逐处只写「重置哪些字段」
   const openKey = `${open}-${project?.id ?? 'new'}`

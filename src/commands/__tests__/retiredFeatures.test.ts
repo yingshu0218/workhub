@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { BUSINESS_TABLES, validateRetiredFeatureWrite, type Row, type Write } from '../core'
+import { BUSINESS_TABLES, validateRecord, validateRetiredFeatureWrite, type Row, type Write } from '../core'
+import { LEGACY_CONTACT_PREFERENCES_ID } from '../retiredFeatures'
 import { SYNC_TABLES } from '@/sync/remoteNormalize'
 
 const historic: Record<string, Row> = {
   habits: { id: 'h1', name: '旧习惯', schedule: '每日', createdAt: 1, deleted: 0, rev: 2 },
   habitLogs: { id: 'hl1', habitId: 'h1', date: '2026-10-01', completedAt: 1, deleted: 0, rev: 2 },
   trophies: { id: 'tr1', name: '旧奖杯', unlockedAt: 1, deleted: 0, rev: 2 },
+  quickNotes: { id: 'qn1', content: '旧速记', convertedTo: 'todo', convertedAt: 1, convertedVia: 'dashboard', createdAt: 1, deleted: 0, rev: 2 },
 }
 const put = (table: string, value: Row): Write => ({ table, id: value.id, kind: 'put', value })
 
@@ -39,4 +41,45 @@ describe.each(Object.keys(historic))('%s 退役写边界', (table) => {
 
 it('其它业务写入不受功能退役影响', () => {
   expect(() => validateRetiredFeatureWrite(put('todos', { id: 'td1', title: '仍可新建' }), undefined)).not.toThrow()
+})
+
+describe('联系人健康分退役写边界', () => {
+  const intimacy = { level: 'I7', note: '历史屏蔽原因', updatedAt: 1 }
+  const contact = { id: 'c1', name: '旧联系人', intimacy }
+  const config = {
+    id: LEGACY_CONTACT_PREFERENCES_ID,
+    payload: { blacklist: { hideInTimeline: true }, algorithm: { enabled: true } },
+  }
+
+  it('拒绝新建、修改或清空旧档位和旧配置', () => {
+    expect(() => validateRetiredFeatureWrite(put('customers', contact), undefined)).toThrow('FEATURE_RETIRED')
+    for (const value of [{ ...intimacy, level: 'T1' }, null]) {
+      expect(() => validateRetiredFeatureWrite(put('customers', { ...contact, intimacy: value }), contact)).toThrow('FEATURE_RETIRED')
+    }
+    expect(() => validateRetiredFeatureWrite(put('moduleConfigs', config), undefined)).toThrow('FEATURE_RETIRED')
+    expect(() => validateRetiredFeatureWrite(put('moduleConfigs', { ...config, payload: {} }), config)).toThrow('FEATURE_RETIRED')
+  })
+
+  it('普通编辑、软删除和还原延续旧屏蔽，清理仍可进行', () => {
+    const written = { id: contact.id, name: '改名', deleted: 0 }
+    const deleted = { ...contact, deleted: 1 }
+    const get = () => undefined
+    expect(() => validateRetiredFeatureWrite(put('customers', { ...contact, name: written.name }), contact)).not.toThrow()
+    for (const [value, previous] of [
+      [written, contact],
+      [{ ...written, deleted: 1 }, contact],
+      [{ ...written, restoredAt: 123 }, deleted],
+    ] as const) {
+      const next = { ...value }
+      expect(() => validateRetiredFeatureWrite(put('customers', next), previous)).not.toThrow()
+      validateRecord('customers', next, previous, get)
+      expect(next).toMatchObject({ name: written.name, intimacy })
+    }
+    expect(() => validateRetiredFeatureWrite({ table: 'customers', id: contact.id, kind: 'delete' }, deleted)).not.toThrow()
+    const deletedConfig = { ...config, deleted: 1 }
+    expect(() => validateRetiredFeatureWrite(put('moduleConfigs', deletedConfig), config)).not.toThrow()
+    expect(() => validateRetiredFeatureWrite(put('moduleConfigs', { ...config, deleted: 0, restoredAt: 123 }), deletedConfig)).not.toThrow()
+    expect(() => validateRetiredFeatureWrite({ table: 'moduleConfigs', id: config.id, kind: 'delete' }, deletedConfig)).not.toThrow()
+    expect(() => validateRetiredFeatureWrite(put('moduleConfigs', { ...config, id: 'workspace.presentation' }), undefined)).not.toThrow()
+  })
 })

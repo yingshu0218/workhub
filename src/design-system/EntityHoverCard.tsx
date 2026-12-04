@@ -8,9 +8,7 @@ import { useNavigate } from 'react-router-dom'
 import { useProjects } from '@/modules/projects/hooks'
 import { todoStatusLabel } from '@/modules/todo/domain'
 import { todoPriorityFullLabel } from '@/modules/todo/priority'
-import { useIntimacyConfig } from '@/modules/crm/intimacy'
-import { useCustomerScoreRows } from '@/modules/crm/hooks'
-import { resolveHealthScoreDisplay } from '@/modules/crm/healthScore'
+import { useContactHeatFor } from '@/modules/crm/contactHeat'
 import { usePresence } from '@/shared/usePresence'
 import type { Customer, Ledger, Todo } from '@/db/types'
 
@@ -19,8 +17,7 @@ import type { Customer, Ledger, Todo } from '@/db/types'
  *
  * 抽成共享原子件的动因：笔记模块的悬浮卡是 NoteEditorPage 内部的 useState 实现
  * （点击触发、点外/Esc 关闭，右上方固定定位）。记账表单「关联芯片 hover 悬浮显示」
- * 需要同一套摘要口径 —— 若各写一份，客户/待办/项目的摘要字段迟早漂移
- * （健康分口径尤其危险：Issue #108 已收口为 `resolveHealthScoreDisplay` 单一来源）。
+ * 需要与笔记提及保持摘要字段一致。
  *
  * 交互（Issue #140 需求原文「鼠标移动到芯片标签上会悬浮显示」）：
  * - **hover 触发**，带 `HOVER_DELAY_MS` 延时防误触（鼠标扫过不弹）；
@@ -86,21 +83,16 @@ export function EntitySummary({ type, id }: HoverTarget) {
   const todos = useCollection<Todo>('todos')
   const ledgers = useCollection<Ledger>('ledgers')
   const projects = useProjects()
-  const intimacyCfg = useIntimacyConfig()
-  // 健康分算法兜底入参：只算未手动设置档位的客户（与列表/详情/笔记悬浮卡口径一致，Issue #108）
-  const scoreRows = useCustomerScoreRows(
-    type === 'customer' && !customers.find((c) => c.id === id)?.intimacy?.level ? [id] : [],
-  )
+  const heat = useContactHeatFor(type === 'customer' ? id : undefined)
 
   if (type === 'customer') {
     const c = customers.find((x) => x.id === id)
     if (!c) return <EntityMissing name="客户" />
-    const health = resolveHealthScoreDisplay(c, intimacyCfg, scoreRows[c.id] ?? null)
     return (
       <>
         <CardRow label="公司" value={c.company || '—'} />
         <CardRow label="职位" value={c.title || '—'} />
-        <CardRow label="健康分" value={health.label} />
+        {heat ? <CardRow label="热度" value={`${heat.eventCount} 条事件 · ${heat.tagCount} 枚标签`} /> : null}
       </>
     )
   }

@@ -1,27 +1,12 @@
 // @vitest-environment jsdom
-/**
- * 客户管理列表改版回归锁：**健康度/亲密度分层不再进左栏**
- *
- * 改版口径（用户拍板）：
- *   ① 左栏「客户分组」只放**用户自己加的分组**，分层项一律不出现；
- *   ② 分层收进工具栏「亲密度」按钮的浮层，点击才看到、可单独查看；
- *   ③ 选中后是**筛选条件**，且与自定义分组**叠加**（分组圈人 ∩ 档位），不是两套互斥视图；
- *   ④ 顶部统计卡不再有 T1/T2/T3 这类分层派生的卡。
- *
- * 为什么非要单独立一条锁：改版前左栏就是 `全部客户 + intimacyCfg.levels` 直接 `map` 出来的。
- * 一旦有人把那段加回来（或把分层同时留在左栏与浮层），界面立刻退回「分层与自定义分组混在
- * 一栏」的旧形态，而 `tsc` / `lint` / 其它用例**全绿** —— 典型的无告警静默回退。
- *
- * 反向对照：每条断言都能被「把分层 map 回左栏」「去掉档位过滤」「去掉分组叠加」三种回退打红，
- * 已在实现阶段逐一验证（详见本轮 PROGRESS 记录）。
- */
+/** 联系人分组、热度与独立统计的回归。 */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import 'fake-indexeddb/auto'
 import { db } from '@/db/db'
-import type { IntimacyLevel } from '@/db/types'
 import CrmPage from '../CrmPage'
+import { deriveContactHeat } from '../contactHeat'
 import ContactsPage from '@/modules/activities/ContactsPage'
 
 const DAY = 86_400_000
@@ -30,7 +15,6 @@ function customer(over: {
   id: string
   name: string
   tags: string[]
-  level: IntimacyLevel
   lastContactAt?: number
   createdAt?: number
 }) {
@@ -47,8 +31,6 @@ function customer(over: {
     address: '',
     lastContactAt: over.lastContactAt ?? 0,
     createdAt: over.createdAt ?? 0,
-    // 显式手动档位：让用例不依赖算法兜底结果（否则三人的档位会随权重/阈值配置漂移）
-    intimacy: { level: over.level, note: '', updatedAt: 0 },
     updatedAt: 0,
     deleted: 0 as const,
     rev: 0,
@@ -75,7 +57,7 @@ beforeEach(async () => {
 })
 it('个人入口保留别名与常用称呼搜索，翻页后筛选仍能找到联系人', async () => {
   await db.customers.bulkPut(Array.from({ length: 51 }, (_, i) => ({
-    ...customer({ id: `personal-${i}`, name: `回归联系人${i}`, tags: [], level: 'T5', lastContactAt: 1000 - i }),
+    ...customer({ id: `personal-${i}`, name: `回归联系人${i}`, tags: i === 50 ? [] : ['已归档标签'], lastContactAt: 1000 - i }),
     ...(i === 50 ? { preferredName: '常用称呼', aliases: ['专用别名'] } : {}),
   })))
   render(<MemoryRouter><ContactsPage /></MemoryRouter>)
@@ -95,12 +77,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/**
- * 固定数据：3 位客户，覆盖「本月新增 / 超 7 天未联系 / 待对账收入 / 同一分组跨档位」四种情形。
- * - 张三 T1、标签「深度工作」、刚刚联系过、本月新建、有一笔待对账收入
- * - 李四 T5、标签「内容合作」、10 天未联系
- * - 王五 T5、标签「深度工作」、30 天未联系
- */
+/** 分组、最近联系和关联事件分布各不相同，避免被错误的排序因子碰巧通过。 */
 async function seed() {
   const thisMonth = new Date()
   thisMonth.setDate(1)
@@ -110,13 +87,12 @@ async function seed() {
     customer({
       id: 'c1',
       name: '张三',
-      tags: ['深度工作'],
-      level: 'T1',
+      tags: ['深度工作', 'vip'],
       lastContactAt: now,
       createdAt: thisMonth.getTime() + DAY,
     }),
-    customer({ id: 'c2', name: '李四', tags: ['内容合作'], level: 'T5', lastContactAt: now - 10 * DAY }),
-    customer({ id: 'c3', name: '王五', tags: ['深度工作'], level: 'T5', lastContactAt: now - 30 * DAY }),
+    customer({ id: 'c2', name: '李四', tags: ['内容合作', '研发', '项目'], lastContactAt: now - 10 * DAY }),
+    customer({ id: 'c3', name: '王五', tags: ['深度工作'], lastContactAt: now - 30 * DAY }),
   ] as never)
   await db.customerGroups.put(group({ id: 'g1', name: '重点决策人', includeTags: ['深度工作'] }) as never)
   await db.ledgers.put({
@@ -145,6 +121,16 @@ async function seed() {
     rev: 1,
   } as never)
   await seedRelated('t1', 'customers', 'c1')
+  await db.activities.put({
+    id: 'a1', title: '推进沟通', summary: '合成事件', category: '', tags: [],
+    occurredAt: now, recordedAt: now, timePrecision: 'minute', timeZone: 'Asia/Shanghai',
+    updatedAt: now, deleted: 0, rev: 1,
+  })
+  await db.links.bulkPut(['c1', 'c3'].map((toId) => ({
+    id: 'link-a1-' + toId, fromType: 'activities' as const, fromId: 'a1',
+    toType: 'customers' as const, toId, kind: 'related' as const,
+    createdAt: now, updatedAt: now, deleted: 0 as const, rev: 1,
+  })))
 }
 
 
@@ -180,33 +166,23 @@ function statCard(label: string): HTMLElement {
   return el as HTMLElement
 }
 
-async function openLevelMenu() {
-  fireEvent.click(screen.getByRole('button', { name: '按亲密度筛选' }))
-  return screen.findByRole('listbox', { name: '亲密度分层' })
-}
-
-describe('客户管理列表改版：分层不进左栏', () => {
-  it('左栏只放自定义分组，7 个分层项一个都不出现（浮层未展开时整份 DOM 里都没有）', async () => {
+describe('联系人列表热度', () => {
+  it('展示两项数量，按实际事件和标签排序，保留用户分组入口', async () => {
     await seed()
     renderPage()
 
-    // 等数据回填（liveQuery 首帧为空）
-    expect(await screen.findByText('王五')).toBeTruthy()
-    // 左栏：全部客户 + 我的分组
+    expect(await screen.findByText('1 条事件 · 2 枚标签')).toBeTruthy()
+    expect(screen.getByText('1 条事件 · 1 枚标签')).toBeTruthy()
+    expect(screen.getByText('0 条事件 · 3 枚标签')).toBeTruthy()
+    const rows = screen.getAllByText(/^(张三|王五|李四)$/).map((el) => el.textContent)
+    expect(rows).toEqual(['张三', '王五', '李四'])
     expect(screen.getByText('全部客户').closest('button')?.textContent).toContain('3')
     expect(screen.getByText('我的分组')).toBeTruthy()
     expect(screen.getByText('重点决策人')).toBeTruthy()
-
-    for (const key of ['T1', 'T2', 'T3', 'T4', 'T5', 'I6', 'I7']) {
-      expect(screen.queryByText(new RegExp(`${key} · `))).toBeNull()
-    }
-    // 顶部统计：换成分层无关的指标，且旧的分层卡标题不复存在
-    expect(screen.queryByText('T1 · 核心')).toBeNull()
-    expect(screen.queryByText('T2 · 信赖')).toBeNull()
-    expect(screen.queryByText('T3 · 合作')).toBeNull()
+    expect(screen.queryByRole('button', { name: '按亲密度筛选' })).toBeNull()
   })
 
-  it('顶部统计卡口径：总数 / 本月新增 / 待跟进 / 待核对收入（均非分层派生）', async () => {
+  it('顶部统计卡口径：总数 / 本月新增 / 待跟进 / 待核对收入', async () => {
     await seed()
     renderPage()
     expect(await screen.findByText('王五')).toBeTruthy()
@@ -221,62 +197,39 @@ describe('客户管理列表改版：分层不进左栏', () => {
     expect(await within(statCard('待核对收入')).findByText('张三 · 二期款')).toBeTruthy()
   })
 
-  it('点开「亲密度」浮层能看到全部分层与人数，选中即成为筛选条件', async () => {
+  it('自定义分组和搜索仍能叠加', async () => {
     await seed()
     renderPage()
     expect(await screen.findByText('王五')).toBeTruthy()
-
-    const listbox = await openLevelMenu()
-    // 全部 7 层都在浮层里，且带人数
-    for (const label of ['T1 · 核心', 'T2 · 信赖', 'T3 · 合作', 'T4 · 一般', 'T5 · 照面', 'I6 · 疏远', 'I7 · 黑名单']) {
-      expect(within(listbox).getByText(label)).toBeTruthy()
-    }
-    expect(within(listbox).getByText('T1 · 核心').closest('button')?.textContent).toContain('1')
-    expect(within(listbox).getByText('T5 · 照面').closest('button')?.textContent).toContain('2')
-
-    // 选中 T5 · 照面 → 列表只剩 T5 的两位
-    fireEvent.click(within(listbox).getByText('T5 · 照面'))
-    expect(screen.queryByText('张三')).toBeNull()
-    expect(screen.getByText('李四')).toBeTruthy()
-    expect(screen.getByText('王五')).toBeTruthy()
-    // 按钮自身显示为「已选」的筛选条件
-    expect(screen.getByRole('button', { name: '按亲密度筛选' }).textContent).toContain('亲密度 · 照面')
-    expect(screen.getByText('共 2 位客户')).toBeTruthy()
-  })
-
-  it('亲密度与自定义分组是叠加关系（分组圈人 ∩ 档位），不是互斥的两套视图', async () => {
-    await seed()
-    renderPage()
-    expect(await screen.findByText('王五')).toBeTruthy()
-
-    // 只选分组：命中「深度工作」的张三 + 王五
     fireEvent.click(screen.getByText('重点决策人'))
     expect(screen.getByText('张三')).toBeTruthy()
     expect(screen.getByText('王五')).toBeTruthy()
     expect(screen.queryByText('李四')).toBeNull()
 
-    // 再叠 T5：只剩同时满足「深度工作 且 T5」的王五
-    const listbox = await openLevelMenu()
-    fireEvent.click(within(listbox).getByText('T5 · 照面'))
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索联系人' }), {
+      target: { value: '王五' },
+    })
     expect(screen.getByText('王五')).toBeTruthy()
     expect(screen.queryByText('张三')).toBeNull()
-    expect(screen.queryByText('李四')).toBeNull()
   })
+})
 
-  it('「清除筛选条件」把档位筛选清掉，且不影响已选的自定义分组', async () => {
-    await seed()
-    renderPage()
-    expect(await screen.findByText('王五')).toBeTruthy()
-
-    fireEvent.click(screen.getByText('重点决策人'))
-    const listbox = await openLevelMenu()
-    fireEvent.click(within(listbox).getByText('T5 · 照面'))
-    expect(screen.queryByText('张三')).toBeNull()
-
-    // 再开浮层点「清除筛选条件」→ 档位回到全部，分组选择保留
-    const reopened = await openLevelMenu()
-    fireEvent.click(within(reopened).getByText('清除筛选条件'))
-    expect(screen.getByText('张三')).toBeTruthy()
-    expect(screen.queryByText('李四')).toBeNull() // 分组仍在生效
-  })
+it('同一活动只计算一次，删除记录和非事件关联不贡献热度', () => {
+  const links = [
+    { fromType: 'activities', fromId: 'actual', toType: 'customers', toId: 'a', kind: 'related', deleted: 0 },
+    { fromType: 'customers', fromId: 'a', toType: 'activities', toId: 'actual', kind: 'related', deleted: 0 },
+    { fromType: 'activities', fromId: 'gone', toType: 'customers', toId: 'a', kind: 'related', deleted: 0 },
+    { fromType: 'activities', fromId: 'live', toType: 'customers', toId: 'a', kind: 'related', deleted: 1 },
+    { fromType: 'activities', fromId: 'other', toType: 'customers', toId: 'a', kind: 'mention', deleted: 0 },
+    { fromType: 'transactions', fromId: 'live', toType: 'customers', toId: 'a', kind: 'related', deleted: 0 },
+  ] as const
+  const contacts = [
+    { id: 'a', name: '原名', preferredName: '常用称呼', tags: ['VIP', ' #vip', ''], deleted: 0 as const },
+    { id: 'b', name: '无事件', tags: ['x', 'y'], deleted: 0 as const },
+    { id: 'gone', name: '已删联系人', tags: [], deleted: 1 as const },
+  ]
+  expect(deriveContactHeat(contacts, new Set(['actual', 'live', 'other']), links)).toEqual([
+    { id: 'a', name: '常用称呼', eventCount: 1, tagCount: 1 },
+    { id: 'b', name: '无事件', eventCount: 0, tagCount: 2 },
+  ])
 })

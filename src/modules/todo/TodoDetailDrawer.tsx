@@ -5,7 +5,6 @@ import type { Todo, Customer, Project, Transaction } from '@/db/types'
 import { Button, Chip, Drawer, EmptyState } from '@/design-system/ui'
 import { Icon } from '@/design-system/Icon'
 import dayjs from 'dayjs'
-import { useFocusStore } from '@/stores/focus'
 import { toggleTodoDone, voidTodo, restoreTodo } from './toggle'
 import { financeFocusPath, txnLinksOf } from '@/modules/finance/links'
 import { useTxnLinkIndex } from '@/modules/finance/hooks'
@@ -53,7 +52,6 @@ export function TodoDetailDrawer({
   const projects = useCollection<Project>('projects')
   const transactions = useCollection<Transaction>('transactions')
   const navigate = useNavigate()
-  const focus = useFocusStore()
   const todayStr = dayjs().format('YYYY-MM-DD')
   // 状态流转失败提示（与列表行同款：不静默失败）
   const [busy, setBusy] = useState(false)
@@ -133,7 +131,7 @@ export function TodoDetailDrawer({
             )}
           </div>
 
-          {/* 抽屉内行动作：与列表行口径一致（打勾 / 专注 / 作废恢复 / 编辑 / 删除） */}
+          {/* 抽屉内行动作：与列表行口径一致（打勾 / 作废恢复 / 编辑 / 删除） */}
           <div className="flex flex-wrap gap-2">
             {!isTodoVoided(todo) && (
               <Button
@@ -143,16 +141,6 @@ export function TodoDetailDrawer({
                 onClick={() => void run((t) => toggleTodoDone(t))}
               >
                 {isTodoDone(todo) ? '取消完成' : '标记完成'}
-              </Button>
-            )}
-            {isTodoOpen(todo) && (
-              <Button
-                variant="tonal"
-                icon="timer"
-                disabled={busy}
-                onClick={() => focus.start(todo.id, todo.title)}
-              >
-                开始专注
               </Button>
             )}
             {isTodoVoided(todo) ? (

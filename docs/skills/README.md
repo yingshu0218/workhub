@@ -25,14 +25,14 @@
 | [`fin_createLedger`](./fin_createLedger.md) | fin | low | 新建账本 |
 | [`crm_createCustomer`](./crm_createCustomer.md) | crm | medium | 新建 CRM 客户（可含首联初始化） |
 | [`crm_addInteraction`](./crm_addInteraction.md) | crm | medium | 记一条客户沟通日志（原子刷新最近联系时间） |
-| [`crm_addRelation`](./crm_addRelation.md) | crm | medium | 维护客户关系（canonical relation link） |
+| [`crm_addRelation`](./crm_addRelation.md) | crm | medium | 旧 CRM 建联兼容入口，独立 Agent 新建关系请用 link_link |
 | [`link_link`](./link_link.md) | link | medium | 建立原子间关联（links 表，related / relation） |
 | [`link_unlink`](./link_unlink.md) | link | medium | 解除原子间关联（幂等） |
 | [`todo_createTodo`](./todo_createTodo.md) | todo | low | 新建待办（正文首行即标题） |
 | [`todo_completeTodo`](./todo_completeTodo.md) | todo | low | 把待办标记为完成（或取消完成） |
 | [`todo_updateTodo`](./todo_updateTodo.md) | todo | low | 编辑待办（正文/优先级/截止时间/关联） |
 | [`todo_deleteTodo`](./todo_deleteTodo.md) | todo | high | 删除待办（不可逆，顺带解绑流水关联） |
-| [`crm_updateCustomer`](./crm_updateCustomer.md) | crm | medium | 编辑客户档案（姓名/公司/职位/健康分档位/联系方式） |
+| [`crm_updateCustomer`](./crm_updateCustomer.md) | crm | medium | 编辑客户档案（姓名、公司、职位、标签与联系方式） |
 | [`project_createProject`](./project_createProject.md) | project | low | 新建项目 |
 | [`project_updateProject`](./project_updateProject.md) | project | medium | 编辑项目（改名/归档/搁置/挂靠客户/预算） |
 | [`note_createNote`](./note_createNote.md) | note | low | 新建笔记 |
@@ -54,7 +54,7 @@
 | [`resolveEntity`](./resolveEntity.md) | read | low | 把自然语言里的实体名消解为真实 id（写工具的前置） |
 | [`searchEntities`](./searchEntities.md) | read | low | 兼容全局搜索（活动、客户、待办、流水、笔记、项目），供旧共享路径使用 |
 | [`getCustomer`](./getCustomer.md) | read | low | 读取单个客户档案摘要 |
-| [`listTransactions`](./listTransactions.md) | read | low | 按条件列流水（金额/日期/状态/客户/账本） |
+| [`listTransactions`](./listTransactions.md) | read | low | 按日期、状态、类型、客户或账本列流水 |
 | [`listLedgers`](./listLedgers.md) | read | low | 列账本 |
 | [`listHabits`](./listHabits.md) | read | low | 读取有界历史习惯记录（功能已下线） |
 | [`listProjects`](./listProjects.md) | read | low | 列项目（可按状态/挂靠客户过滤） |
@@ -80,3 +80,4 @@
 4. **按实际预览确认**：普通中/高风险操作使用返回的 `confirmHint.args`；个人命令用 `preview_* → 用户确认 → confirm_preview → commit_operation`。票据五分钟内一次有效，绑定原客户端与具体计划；
 5. **分域读取正文/历史**：笔记正文用 `get_record(fields:["markdown"])`，历史用 `view:"history"`，续读复用 generation/revision/cursor；超限结果不能视为完整；
 6. **兼容搜索受限**：独立 Agent 当前不能调用 `searchEntities`，请用 `resolve_contacts`、`resolve_topics`、`query_tasks`、`search_activities` 与 `listNotes` 等定域工具；`listHabits` 只读历史，且需要已有 `habit:read`（后台当前不签发）。
+7. **独立接入建联**：用 `link_link`。旧 `crm_addRelation` 继续接受原参数与请求上下文，用于兼容调用和核对旧回执。

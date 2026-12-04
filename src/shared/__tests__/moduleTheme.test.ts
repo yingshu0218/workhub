@@ -1,16 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { feedAppearance, MODULE_THEMES, moduleForPath } from '../moduleTheme'
+import { eventCategoryStyle, feedAppearance, MODULE_THEMES } from '../moduleTheme'
 import { THEME_STYLES } from '../theme'
 
-describe('页面与事件共用模块配色', () => {
-  it.each([
-    ['/', 'dashboard'], ['/todo', 'todo'], ['/notes/folder', 'notes'],
-    ['/crm/contact/timeline', 'crm'], ['/record/transactions/1', 'finance'],
-    ['/records/projects/1', 'projects'], ['/module-config/crm/intimacy', 'crm'],
-    ['/operations/1', 'timeline'], ['/todo-archive', 'dashboard'],
-    ['/record/constructor/1', 'timeline'], ['/__proto__', 'dashboard'],
-  ])('深链 %s 继承所属模块，不进行任意前缀匹配', (path, module) => {
-    expect(moduleForPath(path)).toBe(module)
+describe('事件类别配色', () => {
+  it('类别样式只设置事件颜色变量', () => {
+    expect(eventCategoryStyle('finance')).toEqual({
+      '--event-light': MODULE_THEMES.finance.light,
+      '--event-dark': MODULE_THEMES.finance.dark,
+    })
   })
 
   it('事实来源优先，任意类别不能把待办变化或独立收支误涂成其他模块', () => {
@@ -40,13 +37,11 @@ function contrast(a: Rgb, b: Rgb) {
   return (Math.max(light, dark) + .05) / (Math.min(light, dark) + .05)
 }
 
-it('模块色在各主题明暗背景、类型徽章和主按钮上保持可读', () => {
+it('事件类别文字在各主题明暗背景和徽章上保持可读', () => {
   const bad: string[] = []
   for (const [module, colors] of Object.entries(MODULE_THEMES)) {
     for (const mode of ['light', 'dark'] as const) {
       const primary = rgb(colors[mode])
-      const foreground = rgb(mode === 'dark' ? '#111827' : '#ffffff')
-      if (contrast(primary, foreground) < 4.5) bad.push(`${module}/${mode}/button`)
       for (const theme of THEME_STYLES) {
         const vars = theme[mode] as Record<string, string>
         const surface = rgb(vars.surface || (mode === 'dark' ? '#0b1220' : '#f8f9ff'))

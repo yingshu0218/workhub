@@ -71,10 +71,7 @@ export interface Attachment extends SyncMeta {
   createdAt: number
 }
 
-/**
- * 专注会话 —— 本地瞬态数据，不进同步队列（开发计划 2.3 多设备约定）
- * 指标「深度专注分钟数」从本表推导
- */
+/** 旧版专注历史仅供本地存档兼容，保留原表以免在升级时丢失记录。 */
 export interface FocusSession {
   id: string
   startedAt: number
