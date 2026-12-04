@@ -61,11 +61,11 @@ export default function DashboardPage() {
         }
       />
       <div className="flex min-h-0 flex-1 flex-col gap-2 md:gap-3 lg:flex-row">
-        <div className="grid h-full min-h-0 min-w-0 shrink-0 grid-cols-1 grid-rows-[minmax(7.5rem,1fr)_auto_auto] gap-2 md:gap-3 lg:flex-1 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
-          <div className="min-h-0 min-w-0 lg:row-span-2">
+        <div className="grid h-full min-h-0 min-w-0 shrink-0 grid-cols-1 grid-rows-[minmax(7.5rem,1fr)_auto_auto] gap-2 md:gap-3 lg:flex-1">
+          <div className="min-h-0 min-w-0">
             <TodayTodosCard todos={todos} todayStr={today} />
           </div>
-          <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+          <div className="min-w-0">
             <Card className="flex h-full flex-col justify-center gap-1 p-2.5 md:p-4 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
               <div className="min-w-0">
                 <h2 className="text-[1.0714rem] font-semibold">笔记字数统计</h2>
@@ -85,7 +85,7 @@ export default function DashboardPage() {
               </p>
             </Card>
           </div>
-          <div className="min-w-0 lg:col-start-2 lg:row-start-2">
+          <div className="min-w-0">
             <ActivityHeatmap key={today} />
           </div>
         </div>
