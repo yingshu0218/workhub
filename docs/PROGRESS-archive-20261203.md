@@ -2,6 +2,14 @@
 
 以下轮次从进度正文原文迁入，记录当时的实现。当前交付状态见[项目进度](PROGRESS.md)。
 
+**上一轮**：2026-11-12（真实 Chrome 复现并修复登录前白屏）
+- 用户本机 Chrome 新标签页实测登录前全白；DevTools 显示三个首屏模块及字体带 Origin 请求返回 403。服务端复现返回「跨源来源未授权」，不是 randomUUID 缺失或本机代理拦截。
+- 根因：entrypoint 同源校验通过后将 Host 改成内部 Web 端口，serve 再次校验时与浏览器 Origin 不等。Web 转发保留实际 Host，PB 保留原行为；不信任任意 forwarded 头替代 CORS 校验。
+- 新增真实双层 HTTP 代理回归，旧行为先红 403、修复后绿，覆盖模块/样式/字体/认证状态、无 Origin、原生 Origin 与伪造 forwarded 头。完整 `check:all` **1215 passed / 7 skipped**，Web/服务端构建通过；独立审计 CORS/双跳 2 项通过，无残留 P0/P1。
+- 已部署 devtest 两份最小代理补丁，旧入口保留于 `white-proxy-previous-20261112/`。Chrome 禁用缓存重载：三个 JS、CSS、字体及认证状态均 200，完整登录框可见；控制台只剩既有 CSP meta frame-ancestors 提示。30 项 HTTP/WS 认证复验通过，active、0重启。未修改数据、凭据或冻结迁移。
+- 同步修正 Docker 运行依赖拷贝与入口目录，静态模块依赖闭包检查通过；本机未构建/运行 Docker 镜像。经用户授权使用现有应用账号，Chrome 登录成功；今天/时间线/联系人/图谱/待办/收支/笔记入口及刷新恢复会话通过，时间线关键词筛选有实际响应，控制台无应用异常（保留既有 CSP meta 提示）。仅读取应用账号密码，临时文件已删除，未保存浏览器密码；Edge、手机及写入流程未验收。
+- 白屏修复 **d6740bb** 已推送 GitHub `codex/reliability-20261111`；开发站 `release.json` 记录两文件补丁及 SHA256，与本地逐字一致。未合并 main、未打 tag。
+
 **上一轮**：2026-11-12（修复 devtest 公网访问与 HTTP 请求编号兼容）
 - 用户反馈公网入口无法打开，实测服务正常但 `PUBLIC_HOST=127.0.0.1`。本实例改为 `0.0.0.0:9630`，外网首页及 JavaScript 资源均 200；Web/relay 9631、PB 9633 仍仅回环。账号、数据、服务资源限制未改。
 - HTTP 页面没有 `crypto.randomUUID`，导致整组录入预览报错。请求编号统一复用已有 nanoid 的安全随机源；无新增依赖，保留已存请求号和原世代重试。

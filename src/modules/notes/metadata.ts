@@ -1,6 +1,7 @@
 import { tagKey } from '@/shared/tags'
 
 export const FAVORITE_NOTE_TAG = '收藏'
+export const UNTITLED_NOTE = '未命名笔记'
 
 export function isFavoriteTag(tag: unknown): boolean {
   return typeof tag === 'string' && tagKey(tag) === FAVORITE_NOTE_TAG

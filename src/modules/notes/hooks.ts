@@ -15,14 +15,13 @@ import { applyClientReceipt } from '@/storage/clientMirror'
 import { clientSession, scopedClientKey } from '@/storage/clientSession'
 import { planRequestId, type Receipt } from '@/storage/commandPlan'
 import { pendingCommandFor, recoverPendingCommand, withMirrorLock } from '@/storage/serverFirst'
-import { isFavoriteNote, readNoteTags, wordCount } from './metadata'
+import { readNoteTags, UNTITLED_NOTE } from './metadata'
 
 /**
  * 笔记模块领域查询 Hook（组件不直碰 Dexie，存储切换只改查询层）
  */
 
 const EMPTY: Note[] = []
-const UNTITLED_NOTE = '未命名笔记'
 const activeCreations = new Set<string>()
 
 function noteCreationRequestId(id: string): string {
@@ -158,33 +157,6 @@ export interface NoteListItem {
 export function useNoteList(): NoteListItem[] {
   const rows = useCollection<NoteListItem>('notes', ['id', 'title', 'tags', 'updatedAt'])
   return useMemo(() => rows.map((row) => ({ ...row, tags: readNoteTags(row.tags) })), [rows])
-}
-
-interface NoteOverview {
-  noteCount: number
-  totalWords: number
-  favorites: Pick<Note, 'id' | 'title' | 'updatedAt'>[]
-}
-
-export function useNoteOverview(): NoteOverview | undefined {
-  return useQuery(async () => {
-    const overview: NoteOverview = { noteCount: 0, totalWords: 0, favorites: [] }
-    // 逐条统计，首页订阅只接收汇总数字与收藏标题。
-    await db.notes.each((note) => {
-      if (note.deleted) return
-      overview.noteCount++
-      overview.totalWords += wordCount(note.markdown ?? '')
-      if (isFavoriteNote(note.tags)) {
-        overview.favorites.push({
-          id: note.id,
-          title: note.title?.trim() || UNTITLED_NOTE,
-          updatedAt: note.updatedAt,
-        })
-      }
-    })
-    overview.favorites.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
-    return overview
-  }, [])
 }
 
 /**

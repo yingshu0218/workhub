@@ -9,9 +9,11 @@ vi.mock('../ActivityHeatmap', () => ({ default: renderHeatmap }))
 vi.mock('../cards', () => ({ TodayTodosCard: () => null }))
 vi.mock('@/queries/hooks', () => ({ useCollection: () => [] }))
 vi.mock('@/modules/identity', () => ({ useUserName: () => '测试' }))
-vi.mock('@/modules/notes/hooks', () => ({
-  useCreateNote: () => ({ createNote: vi.fn(), creating: false }),
+vi.mock('@/modules/notes/hooks', () => ({ useCreateNote: () => ({ createNote: vi.fn(), creating: false }) }))
+vi.mock('../overview', () => ({
   useNoteOverview: () => undefined,
+  useRecentTransactions: () => undefined,
+  useRecentContacts: () => undefined,
 }))
 
 afterEach(() => {
