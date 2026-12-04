@@ -13,7 +13,6 @@ vi.mock('@/modules/notes/hooks', () => ({ useCreateNote: () => ({ createNote: vi
 vi.mock('../overview', () => ({
   useNoteOverview: () => undefined,
   useRecentTransactions: () => undefined,
-  useRecentContacts: () => undefined,
 }))
 
 afterEach(() => {

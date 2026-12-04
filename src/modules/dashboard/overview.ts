@@ -1,10 +1,5 @@
 import { db } from '@/db/db'
 import type { Transaction } from '@/db/types'
-import {
-  isCustomerBlacklisted,
-  LEGACY_CONTACT_PREFERENCES_ID,
-  readContactBlacklistSettings,
-} from '@/modules/crm/blacklist'
 import { isFavoriteNote, UNTITLED_NOTE, wordCount } from '@/modules/notes/metadata'
 import { useQuery } from '@/queries/hooks'
 
@@ -71,21 +66,5 @@ export function useRecentTransactions() {
       currency: row.currency || currencies.get(row.ledgerId),
       type: row.type,
     }))
-  }, [])
-}
-
-export function useRecentContacts() {
-  return useQuery(async () => {
-    const settings = readContactBlacklistSettings(await db.moduleConfigs.get(LEGACY_CONTACT_PREFERENCES_ID))
-    const recent: RecentEntry[] = []
-    await db.customers.each((contact) => {
-      if (contact.deleted || (settings.hideInTimeline && isCustomerBlacklisted(contact))) return
-      addRecent(recent, {
-        id: contact.id,
-        title: contact.preferredName?.trim() || contact.name,
-        at: contact.lastContactAt || contact.createdAt || contact.updatedAt || 0,
-      })
-    })
-    return recent
   }, [])
 }
