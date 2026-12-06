@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Todo } from '@/db/types'
 import { Button, Card, PageHeader } from '@/design-system/ui'
 import { useCollection } from '@/queries/hooks'
+import { AnimatedNumber } from '@/shared/useCountUp'
 import { useUserName } from '@/modules/identity'
 import { useCreateNote } from '@/modules/notes/hooks'
 import ActivityHeatmap from './ActivityHeatmap'
@@ -73,10 +74,12 @@ export default function DashboardPage() {
                   {notes ? `${notes.noteCount.toLocaleString('zh-CN')} 篇笔记` : '正在统计…'}
                 </p>
               </div>
-              <p className="break-all text-[1.5rem] leading-tight font-bold text-primary tabular-nums lg:text-[1.8571rem]">
+              {/* 字数从「—」跳到最终值是冷启动时最显眼的一次跳变；滚动把它变成可读的过渡。
+                  只在首次取值时播一次，后续新增笔记直接显示最新值（不与真实反馈抢注意力）。 */}
+              <p className="break-all text-[1.5rem] leading-tight font-bold text-primary lg:text-[1.8571rem]">
                 {notes ? (
                   <>
-                    {notes.totalWords.toLocaleString('zh-CN')}{' '}
+                    <AnimatedNumber value={notes.totalWords} />{' '}
                     <span className="text-xs font-medium text-on-surface-variant">字</span>
                   </>
                 ) : (

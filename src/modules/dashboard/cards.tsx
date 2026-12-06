@@ -6,6 +6,8 @@ import { toggleTodoDone } from '@/modules/todo/toggle'
 import { hasTime, isTodoDone, isTodoOpen } from '@/modules/todo/domain'
 import { todoBodyPreview } from '@/modules/todo/title'
 import { isHighPriority } from '@/modules/todo/priority'
+import { ROW_EXIT_DURATION_MS, useRowExit } from '@/shared/useRowExit'
+import { staggerStyle } from '@/shared/stagger'
 import type { Todo } from '@/db/types'
 import { SHANGHAI_TIME_ZONE, shanghaiDayKey } from './calendar'
 
@@ -19,6 +21,9 @@ const clockLabel = new Intl.DateTimeFormat('zh-CN', {
 
 type DueTodo = { todo: Todo; at: number; day: string }
 const byDueTime = (a: DueTodo, b: DueTodo) => a.at - b.at
+
+/** 退场存活层的稳定取键（`useRowExit` 的 keyOf 必须是稳定引用，不能每次渲染新建） */
+const dueTodoKey = (entry: DueTodo) => entry.todo.id
 
 function todoDay(timestamp: number | undefined): string | undefined {
   // 老数据可能超过 Date 的范围。首页把它当作未设日期，保留未完成总数。
@@ -69,7 +74,21 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
   const total = overdue.length + dueToday.length
   const todayStart = Date.parse(`${todayStr}T00:00:00Z`)
 
-  function renderRow({ todo: t, at, day }: DueTodo) {
+  /**
+   * 行退场存活层：打勾完成会让该行**立刻从分组成员里消失**，不接这一层的话
+   * `.anim-row-out` 永远没机会播（元素已被 React 摘掉），表现为「啪」地不见、
+   * 下方行同时上跳。
+   *
+   * 两组各接一个实例（数量固定，符合 Hooks 规则）：退场行留在**它原本所在的组**
+   * 与原位置淡出，不会因为跨组而跳到另一组去。
+   */
+  const overdueRows = useRowExit(overdue, dueTodoKey, ROW_EXIT_DURATION_MS, 'dashboard-overdue')
+  const todayRows = useRowExit(dueToday, dueTodoKey, ROW_EXIT_DURATION_MS, 'dashboard-today')
+  /** 含正在退场的行 —— 判空必须用它，否则清空最后一条时容器会被整块卸载、动画没机会播 */
+  const visibleCount = overdueRows.length + todayRows.length
+
+  function renderRow({ item, leaving }: { item: DueTodo; leaving: boolean }, index: number) {
+    const { todo: t, at, day } = item
     const isOver = day < todayStr
     const body = todoBodyPreview(t)
     const clock = clockLabel.format(at)
@@ -80,15 +99,37 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
     return (
       <li
         key={t.id}
-        className={`flex items-start gap-3 rounded-lg px-2 py-2 transition-colors ${
-          isOver ? 'border-l-2 border-danger/60 bg-danger/5' : 'hover:bg-surface-hover-low'
+        /* 退场行改用 `.anim-row-out`（原地淡出 + 高度收拢），其余行走错峰入场。
+           两者都只挂 `transform` / `opacity`（收拢是语义豁免），不触发布局抖动。 */
+        className={`flex items-start gap-3 rounded-lg px-2 py-2 ${
+          leaving ? 'anim-row-out' : 'anim-list-item'
+        } ${isOver ? 'border-l-2 border-danger/60 bg-danger/5' : 'hover:bg-surface-hover-low'} ${
+          leaving ? 'pointer-events-none' : ''
         }`}
+        style={leaving ? undefined : staggerStyle(index)}
+        /* ⚠️ 退场行**必须彻底不可交互**：它的数据来自 useRowExit 的快照（打勾前抓的，
+           status 仍是 'todo'）。此时再点一次 → `toggleTodoDone(快照)` 走「未完成→完成」
+           分支，把已完成的记录又写一遍 —— 表现为「点了没反应」实则写坏数据。
+           `pointer-events-none` 是真浏览器主防线；下面按钮的 `disabled` 是 jsdom 兜底。 */
+        aria-hidden={leaving || undefined}
       >
-        <button onClick={() => void toggleTodoDone(t)} className="mt-0.5 shrink-0" title="标记完成">
-          <Icon name="radio_button_unchecked" size={20} className="text-outline" />
+        <button
+          onClick={() => void toggleTodoDone(t)}
+          disabled={leaving}
+          className="mt-0.5 shrink-0"
+          title={leaving ? undefined : '标记完成'}
+        >
+          <Icon
+            name={leaving ? 'check_circle' : 'radio_button_unchecked'}
+            fill={leaving}
+            size={20}
+            className={leaving ? 'anim-check-pop text-primary' : 'text-outline'}
+          />
         </button>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[0.9643rem] font-medium">{t.title}</div>
+          <div className={`truncate text-[0.9643rem] font-medium ${leaving ? 'line-through text-outline' : ''}`}>
+            {t.title}
+          </div>
           {body && <div className="truncate text-[0.7857rem] text-outline">{body}</div>}
           <div className={`text-[0.7857rem] ${isOver ? 'text-danger' : 'text-outline'}`}>
             {display}
@@ -98,8 +139,9 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
           </div>
         </div>
         <button
-          className="shrink-0 text-[0.7857rem] text-primary hover:underline"
+          className="shrink-0 text-[0.7857rem] text-primary hover:underline disabled:no-underline disabled:text-outline"
           onClick={() => void toggleTodoDone(t)}
+          disabled={leaving}
         >
           完成
         </button>
@@ -156,7 +198,11 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
         </Link>
       </div>
 
-      {total === 0 ? (
+      {/* ⚠️ 判空用 visibleCount（含退场行）而不是 total：打勾**最后一条**时 total 立刻归零，
+          若据此走空态分支，整个列表容器连同 useRowExit 一起被卸载，退场动画根本没机会播 ——
+          而「清空今日待办」恰恰是最该有退场表现的场景。用 visibleCount 则空态等退场播完
+          （200ms）后才出现，语义也对。 */}
+      {visibleCount === 0 ? (
         <EmptyState
           icon="task_alt"
           title="今日暂无待完成事项"
@@ -170,7 +216,7 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
           className="min-h-0 flex-1 space-y-2 overflow-y-auto focus-visible:outline-2 focus-visible:outline-primary"
         >
           {/* 逾期组：已欠下的账，置顶催办 */}
-          {overdue.length > 0 && (
+          {overdueRows.length > 0 && (
             <div>
               <GroupHeader
                 tone="danger"
@@ -179,11 +225,11 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
                 count={overdue.length}
                 hint="先补这些"
               />
-              <ul className="space-y-1">{overdue.map(renderRow)}</ul>
+              <ul className="space-y-1">{overdueRows.map(renderRow)}</ul>
             </div>
           )}
           {/* 今日到期组：今日尚未到点（或刚到期）的按计划事项 */}
-          {dueToday.length > 0 && (
+          {todayRows.length > 0 && (
             <div>
               <GroupHeader
                 tone="primary"
@@ -192,7 +238,7 @@ export function TodayTodosCard({ todos, todayStr }: { todos: readonly Todo[]; to
                 count={dueToday.length}
                 hint="按计划推进"
               />
-              <ul className="space-y-1">{dueToday.map(renderRow)}</ul>
+              <ul className="space-y-1">{todayRows.map(renderRow)}</ul>
             </div>
           )}
         </div>

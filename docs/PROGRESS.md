@@ -4,7 +4,13 @@
 >
 > **当前口径（2026-12-04）**：工作台在宽屏分为左右两列。左侧是今日待办事项、笔记字数和应用热力图，右侧是收藏的笔记、近期笔记和近期账单。联系人时间线依据事件关联组织，操作日志位于设置区。专注、网页随手记录、旧速记及健康分已退役。开发测试站 Web 运行 `dashboard-two-column-20261204-647b9eb`。[开发测试环境说明](开发测试环境说明.md#12-04-首页两列布局)
 
-**最后更新**：2026-12-04（清理确证零引用的导出与旧轮询入口，本机候选）
+**最后更新**：2026-12-04（首页待办接入行退场与数字滚动，本机候选）
+
+- 首页今日待办卡接入 `useRowExit`：打勾完成后该行留在**原组原位置**淡出并收拢高度，不再「啪」地消失、下方行同时上跳。两组各接一个实例，退场行不跨组跳动；判空改用含退场行的计数，打勾最后一条时列表容器不再被整块卸载，空态等退场播完才出现。退场行彻底不可交互（`pointer-events-none` + 按钮 `disabled` 双防线），避免用过期快照覆盖当前记录。
+- 新增 `useCountUp` / `AnimatedNumber` 并接入首页笔记字数：冷启动时数字从 0 滚到最终值，取代「—」直接跳成结果。只在首次取值播一次，后续新增笔记直接显示最新值；`prefers-reduced-motion` 与 `data-motion=off` 下同步落定，与 `usePresence` / `useRowExit` 共用 `isMotionOff()` 这一处降级判定。
+- 新增 15 项回归：首页退场 5 项（并反向验证旧实现下 4 项会红）、数字滚动 10 项。完整门禁 1250 项通过、7 项跳过，Web 构建通过。
+
+**上一轮**：2026-12-04（清理确证零引用的导出与旧轮询入口，本机候选）
 
 - 移除 21 处全仓零引用的导出符号：`toolRisk`、`checkCommand`、`financeRows`、`resolvePersonal` 与三个重导出别名、`moneyAmount`、`isWeb`、`exportActivityData`、`quickNoteRepo`、`habitLogRepo`、`todoListRepo`、`workspaceRepo`、`projectMilestoneRepo`、`moduleConfigRepo`、`SYNC_TONE_TEXT_CLASS`、`startServerFirstLoop`、`stopServerFirstLoop`、`autoConfigureSameOriginSync`、`pbPing`，并连带清掉因此失去使用者的 `minorUnits` / `loopTimer` / `installConvergeRunner` / `isHealthPayload` / `DEFAULT_SETTINGS` 导入。
 - 判据是「该符号在全仓（含测试）仅出现在自身定义行」。退役功能的数据层未动：`quickNotes` / `habitLogs` / `workspaces` / `moduleConfigs` / `todoLists` 的表名字符串仍被 `remoteNormalize.ts`、`mergeRemote.ts`、`trash.ts`、`moduleTheme.ts` 动态引用，类型定义与回收站清单保持原样。
