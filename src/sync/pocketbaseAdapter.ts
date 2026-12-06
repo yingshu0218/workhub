@@ -3,12 +3,10 @@ import { storage } from '@/storage'
 import { getAuthToken } from '@/shared/authToken'
 import { toLoginIdentity } from '@/shared/authIdentity'
 import type { Settings } from '@/db/types'
-import { DEFAULT_SETTINGS } from '@/db/types'
 import { SETTINGS_KEY } from '@/db/types'
 import type { SyncAdapter } from './adapter'
 import { mergeRemoteRecord, buildPendingUpsertIndex } from './mergeRemote'
 import { eventBus, APP_EVENT_NAMES, type AppEvent } from '@/shared/eventBus'
-import { isHealthPayload } from './connectivity'
 import type { AttachmentBlobLoader, PbRecord as MergePbRecord } from './mergeRemote'
 
 /**
@@ -674,60 +672,9 @@ export async function drainAgentEvents(): Promise<void> {
 
 // ─────────────────────────── 同源自动同步（2026-10-15 用户拍板） ───────────────────────────
 
-/**
- * Web 版与 PocketBase 同源部署（测试站 / 自托管单机）时，**打开即自动启用同步**——
- * 用户不需要知道「同步中心」的存在：服务在一台机器上，浏览器看到的就是中心的数据。
- *
- * 触发条件（三者同时满足）：
- *   1. 浏览器环境（非 Tauri 原生壳——原生端同步中心各设备各配，见多端方案）；
- *   2. 尚未配置同步（serverUrl 为空——**已配置的绝不覆盖**，含手动配置的账号）；
- *   3. 同源 `/api/health` 返回 PocketBase 健康响应（复用 isHealthPayload，防 SPA 回退假绿）。
- *
- * 满足则写入 `serverUrl = 当前站点 origin`（账号留空 = 匿名同步模式，依赖部署侧公开的
- * 集合读写规则）。返回是否实际写入了配置（供启动日志）。
- */
-export async function autoConfigureSameOriginSync(): Promise<boolean> {
-  if (typeof window === 'undefined' || typeof location === 'undefined') return false
-  if (window.location.protocol === 'tauri:') return false
-  const cfg = await readSyncSettings()
-  if (cfg.serverUrl) return false
-  try {
-    const res = await fetch('/api/health', { cache: 'no-store' })
-    if (!res.ok || !isHealthPayload(await res.text())) return false
-  } catch {
-    return false
-  }
-  // settings 尚未建档（全新浏览器：seed 不写 settings，singleton 由首次偏好保存创建）——
-  // 就地用默认偏好建档并带上 serverUrl。若仍 return false，用户将永远停在「仅本机」
-  // （2026-10-16 无头浏览器复现：全新打开待办 0 条 + 徽章「仅本机」，即本 bug）。
-  const prev = (await db.settings.get(SETTINGS_KEY)) as Settings | undefined
-  const origin = window.location.origin
-  if (!prev) {
-    await db.settings.put({
-      ...DEFAULT_SETTINGS,
-      key: SETTINGS_KEY,
-      sync: { ...DEFAULT_SETTINGS.sync, serverUrl: origin },
-    } as Settings)
-    return true
-  }
-  if (prev.sync?.serverUrl) return false // 竞态兜底：期间被其它路径配置了
-  await db.settings.put({ ...(prev as Settings), sync: { ...prev.sync, serverUrl: origin } })
-  return true
-}
 
 // ─────────────────────────── 设置页辅助（连接测试 / 全量入队 / 墓碑清理） ───────────────────────────
 
-export async function pbPing(): Promise<{ ok: boolean; message: string }> {
-  const cfg = await readSyncSettings()
-  if (!cfg.serverUrl) return { ok: false, message: '未配置服务器地址（当前为本地模式）' }
-  if (!cfg.username || !cfg.password) return { ok: false, message: '请填写账号与密码' }
-  try {
-    await login(cfg)
-    return { ok: true, message: '连接成功，鉴权通过' }
-  } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : '连接失败' }
-  }
-}
 
 /**
  * 全量推送：把本地全部业务记录（含墓碑）按当前状态写入同步队列，

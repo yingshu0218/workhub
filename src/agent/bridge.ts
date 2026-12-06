@@ -214,6 +214,4 @@ export { visibleToolNames }
 /** zod → JSON Schema 的最小转换（MCP tools inputSchema 需要） */
 export { zodToJsonSchema } from './jsonSchema'
 
-/** 供 UI 读取风险级 */
-export { TOOL_RISK as toolRisk } from './schema'
 export type { z }

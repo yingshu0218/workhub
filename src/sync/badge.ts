@@ -12,18 +12,6 @@ import type { SyncStatus } from './store'
 /** 与 Chip 组件的 tone 取值保持一致（design-system/ui.tsx 的 chipTones） */
 export type SyncBadgeTone = 'blue' | 'green' | 'amber' | 'red' | 'gray'
 
-/**
- * tone → 文字色 class。给设置页那种「用裸 Icon 而不是 Chip」的位置复用，
- * 避免那边再写一套 tone 映射而与 Chip 的配色漂移。
- */
-export const SYNC_TONE_TEXT_CLASS: Record<SyncBadgeTone, string> = {
-  blue: 'text-primary',
-  green: 'text-success',
-  amber: 'text-warning',
-  red: 'text-danger',
-  gray: 'text-outline',
-}
-
 export interface SyncBadgeInput {
   status: SyncStatus
   pendingCount: number

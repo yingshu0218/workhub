@@ -12,12 +12,8 @@ import type {
   Transaction,
   Todo,
   Note,
-  QuickNote,
   Habit,
-  HabitLog,
   Trophy,
-  Workspace,
-  ModuleConfig,
   CustomerRelation,
   Project,
   ProjectMilestone,
@@ -39,25 +35,17 @@ import { extractMentions } from '@/modules/notes/mentionParse'
 import { FAVORITE_NOTE_TAG, isFavoriteNote, isFavoriteTag, readNoteTags } from '@/modules/notes/metadata'
 
 /** 模块统一从这里拿仓储实例，不直接触碰 Dexie */
-export const workspaceRepo = createRepository<Workspace>('workspaces')
 export const customerRepo = createRepository<Customer>('customers')
 export const interactionRepo = interactionProjectionRepo
 export const ledgerRepo = createRepository<Ledger>('ledgers')
 export const transactionRepo = createRepository<Transaction>('transactions')
 export const todoRepo = createRepository<Todo>('todos')
 export const noteRepo = createRepository<Note>('notes')
-// 旧速记台账只供历史导出读取。
-export const quickNoteRepo = { list: createRepository<QuickNote>('quickNotes').list }
 export const habitRepo = createRepository<Habit>('habits')
-export const habitLogRepo = createRepository<HabitLog>('habitLogs')
 export const trophyRepo = createRepository<Trophy>('trophies')
-export const todoListRepo = createRepository<import('@/db/types').TodoList>('todoLists')
 export const noteFolderRepo = createRepository<import('@/db/types').NoteFolder>('noteFolders')
 export const projectRepo = createRepository<import('@/db/types').Project>('projects')
-export const projectMilestoneRepo =
-  createRepository<import('@/db/types').ProjectMilestone>('projectMilestones')
 export const attachmentRepo = createRepository<Attachment>('attachments')
-export const moduleConfigRepo = createRepository<ModuleConfig>('moduleConfigs')
 
 export { newId }
 // 关联层（原子化一期）：模块统一从这里拿 links 的读写入口，与其它仓储同口径

@@ -34,12 +34,6 @@ export async function listInteractionProjection(includeDeleted = false): Promise
   const [activities, links, legacy] = await Promise.all([storage.list<Activity>('activities'), storage.list<Link>('links'), storage.list<Interaction>('interactions')])
   return projectInteractions(activities, links, legacy, { includeDeleted })
 }
-/** 业务副本保存活动原字段；兼容投影含重复参与者，不能用作可还原的数据源。 */
-export async function exportActivityData() {
-  const [all,legacy] = await Promise.all([storage.list<Activity>('activities'),storage.list<Interaction>('interactions')])
-  const mapped = new Set(all.filter(a=>a.sourceTable==='interactions').map(a=>a.sourceId))
-  return {activities:all.filter(a=>!a.deleted),interactions:legacy.filter(r=>!r.deleted && !mapped.has(r.id))}
-}
 export const interactionProjectionRepo: Repository<Interaction> = {
   async get(id) { return (await listInteractionProjection()).find(r => r.id === id) },
   list: () => listInteractionProjection(),

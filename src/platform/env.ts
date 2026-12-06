@@ -25,11 +25,6 @@ export function isTauri(): boolean {
   return Boolean(window.__TAURI_INTERNALS__ ?? window.__TAURI__)
 }
 
-/** 当前是否运行在浏览器（Web / PWA）中。 */
-export function isWeb(): boolean {
-  return !isTauri()
-}
-
 /** 生产 Web 与原生共用在线命令和增量缓存；开发 Web 保留隔离本地演示。名称沿用旧调用接口。 */
 export function isServerFirstWeb(): boolean {
   return import.meta.env.PROD || isTauri()

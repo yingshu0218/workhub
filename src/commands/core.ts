@@ -48,23 +48,6 @@ export function minorUnits(value: unknown): number {
   if (!Number.isSafeInteger(cents)) return fail('MONEY_RANGE', '金额超出安全整数范围')
   return negative ? -cents : cents
 }
-export function checkCommand(c: Command): void {
-  if (!c || c.protocol !== 1) fail('UPGRADE_REQUIRED', '请升级到命令协议 1')
-  if (!/^[A-Za-z0-9:_-]{8,128}$/.test(c.requestId || '')) fail('INVALID_REQUEST_ID', '需要稳定请求标识')
-  if (!c.generation) fail('GENERATION_REQUIRED', '先获取数据世代')
-  if (!Array.isArray(c.reads) || !Array.isArray(c.scans) || !Array.isArray(c.writes) || c.writes.length > 500 || c.reads.length > 20000 || c.scans.length > 500 || c.scans.filter(s=>!s.scope).length>24 || c.scans.reduce((n,s)=>n+(s.versions?.length || 0),0)>20000) fail('LIMIT_EXCEEDED', '命令规模超限')
-  const seen: Record<string, boolean> = {}
-  for (const w of c.writes) {
-    if (!BUSINESS_TABLES.includes(w.table) || !w.id || w.id.length > 240 || !['put', 'delete'].includes(w.kind)) fail('INVALID_WRITE', '集合、标识或动作非法')
-    const key = w.table + '/' + w.id
-    if (seen[key]) fail('INVALID_WRITE', '重复目标：' + key)
-    seen[key] = true
-    if (!c.reads.some(r => r.table === w.table && r.id === w.id)) fail('VERSION_REQUIRED', key)
-    if (w.kind === 'put' && (!w.value || w.value.id !== w.id)) fail('INVALID_WRITE', key)
-  }
-  for (const r of c.reads) if (!BUSINESS_TABLES.includes(r.table)) fail('INVALID_READ', r.table)
-  for (const s of c.scans) if (!BUSINESS_TABLES.includes(s.table) || !Array.isArray(s.versions) || s.versions.length > 20000) fail('INVALID_SCAN', s.table)
-}
 /** 历史保全只放行纯生命周期变更；不得把自报 restore/purge 当作重新编辑的通行证。 */
 export function validateRetiredFeatureWrite(write: Write, prev: Row | undefined): void {
   const next = write.value

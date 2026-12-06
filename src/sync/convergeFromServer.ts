@@ -5,7 +5,7 @@ import { useSyncStore } from '@/sync/store'
 import { fetchAttachmentBlob, listRemoteAll, serverFirstCfg } from '@/sync/pocketbaseAdapter'
 import { createPocketBaseAdapter } from '@/storage/pocketbase'
 import { getAuthToken } from '@/shared/authToken'
-import { installConvergeRunner, withMirrorLock, pinCacheGeneration } from '@/storage/serverFirst'
+import { withMirrorLock, pinCacheGeneration } from '@/storage/serverFirst'
 
 /** 可重建的服务端镜像；提交和对齐互斥，保留墓碑、正文和恢复快照。 */
 export interface ConvergeResult {
@@ -135,7 +135,6 @@ export function convergeFromServer(overrides: Partial<ConvergeDeps> = {}): Promi
   return withMirrorLock(() => convergeUnlocked(overrides))
 }
 
-let loopTimer: ReturnType<typeof setInterval> | undefined
 
 /**
  * 带状态上报的对齐——**生产路径一律走这个**，不要直接调 `convergeFromServer`。
@@ -180,26 +179,4 @@ export async function runConverge(overrides: Partial<ConvergeDeps> = {}): Promis
     failed.setLastError(err instanceof Error ? err.message : String(err))
     throw err
   }
-}
-
-/**
- * 启动周期对齐（默认 60s）。
- *
- * 为什么还需要轮询：Web 端没有推送通道，另一台设备改完不会主动通知本端。
- * 代价是一次全量 GET（当前数据量下毫秒级），换来「刷新不刷新都看到同一份数据」。
- */
-export function startServerFirstLoop(intervalMs = 60_000): void {
-  installConvergeRunner(() => runConverge())
-  if (loopTimer) return
-  loopTimer = setInterval(() => {
-    void runConverge().catch((err) => {
-      // 断网 / token 失效时只告警：不阻塞 UI，下一轮自动重试
-      console.warn('[server-first] 周期对齐失败', err)
-    })
-  }, intervalMs)
-}
-
-export function stopServerFirstLoop(): void {
-  if (loopTimer) clearInterval(loopTimer)
-  loopTimer = undefined
 }
