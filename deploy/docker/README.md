@@ -35,12 +35,14 @@ docker run -d --name workhub \
 |---|---|---|
 | `PUBLIC_PORT` | `80` | **容器对外唯一端口**（容器内由入口脚本做同源路由） |
 | `WORKHUB_RELAY_TOKEN` | 随机 | Agent 桥的接入 token。**生产必须显式给**，否则每次重建都换 |
-| `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` | 空 | 两者**同时提供**时，启动前自动 `superuser upsert`（幂等）。缺省则跳过 |
+| `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` | 空 | 两者**同时提供**时，启动前自动 `superuser upsert`（幂等）。⚠️ **这两项是页面首启引导的硬依赖** —— `/setup/status` 与 `/setup/user` 都要用它（`users.createRule` 是 Locked，页面建不出账号）。留空 → 空库时引导不可用，页面回落到登录表单而库里没有账号，**无人能登录** |
 | `PB_IMPORT_COLLECTIONS` | `0` | 设 `1` 时，**仅当 `collections.json` 里声明的集合一个都不存在**（= 全新空库）才导入 |
 | `PB_DATA_DIR` | `/data/pb_data` | PB 数据库目录 —— **必须挂卷**，否则重建即丢数据 |
 | `PB_HTTP` | `127.0.0.1:8090` | PB 监听地址（容器内回环，不对外） |
 | `PORT` / `HOST` | `9001` / `127.0.0.1` | 内部 serve.mjs 的端口/地址（不对外） |
-| `WORKHUB_ADMIN_USER` / `WORKHUB_ADMIN_PASSWORD` | 空 / 空（compose 默认） | **兜底管理员**：容器启动时幂等创建该账号（`createRule` 是 Locked，只能由服务端建）。⚠️ **两者一配齐，首启自助注册就不会出现**（账号已存在）—— 默认留空即走页面自助注册；要用兜底就显式填这两项，密码自定 |
+| `WORKHUB_ADMIN_USER` / `WORKHUB_ADMIN_PASSWORD` | 空 / 空（compose 默认） | **兜底管理员**（2026-11-18 起需配合下一项才生效）。`users.createRule` 是 Locked，只能由服务端建 |
+| `WORKHUB_ADMIN_BOOTSTRAP` | 空 | 设 `1` 时才按上面两项建号。**默认不建** —— env 建号会让 `users` 非空，页面首启引导随即不出现，用户永远没机会自己设账号密码与工作空间名。留着账号密码但不给这个开关**不会**建号，也**不会**挡引导 |
+| `WORKHUB_RESET` / `WORKHUB_RESET_CONFIRM` | 空 / 空 | **清空业务数据并重走引导**。两个都要给：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。缺一即忽略（防 compose 残留误触）。生效后启动前删掉 PB 库目录与 `.admin-initialized` 标记。⚠️ 不可恢复，执行完**立刻**去掉这两行，否则每次重启都会清库 |
 
 ### 卷
 
@@ -62,17 +64,48 @@ docker run -d --name workhub \
 ## 首启初始化（自助设账号）
 
 全新空库（`users` 集合 0 条）第一次打开站点，页面显示「初始化工作台」：填用户名（3–32 位，
-字母/数字/下划线/点/横线）、密码（≥8 位）、确认密码 →「创建并进入」，建完直接登录。
+字母/数字/下划线/点/横线）、密码（≥8 位）、确认密码、**工作空间名称** →「创建并进入」，
+建完直接登录。账号与工作空间在**同一事务**里落库，不会留下「有账号没工作空间」的半成品库。
 
 - **只在首启窗口可用**：判据是「`users` 为空」。建出第一个账号后 `/setup/user` 一律 409，
   接口自动失效，没有额外开关要关。
 - 创建动作走**超管凭据**（`PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD`，容器内继承，页面拿不到）。
-  这两项没配 → 接口回 503，页面回落到普通登录表单。
+  这两项没配 → 接口回 503，页面回落到普通登录表单（此时库里没有账号，无人能登录；
+  容器日志会有 `⚠️⚠️` 告警）。
 - 登录标识始终是**邮箱**：前端把用户名补成 `<用户名>@workhub.local` 再登录，`identityFields` **不需要**改动。
   首启时后端会 best-effort 补一个 `username` 展示字段，补不上也不影响建号。
   已有部署无需任何配置（旧的 `patch-users-auth` 脚本已删除）。
-- 与 `WORKHUB_ADMIN_USER/PASSWORD` **不冲突，但前者优先**：配了就会先建出 `admin` 账号，
-  首启引导随即不再出现。二者取一的建议见上一节环境变量表。
+- 与 `WORKHUB_ADMIN_USER/PASSWORD` **不冲突，但前者优先**：只有额外给了 `WORKHUB_ADMIN_BOOTSTRAP=1`
+  才会先建出账号，首启引导随即不再出现。二者取一的建议见上一节环境变量表。
+
+### 清空数据、重走引导
+
+判据是「`users` 为空」，所以要重走引导就得把库清干净。**不要手工 `rm -rf ./data`** ——
+容易漏掉与 `pb_data` 同级的 `.admin-initialized` 标记（留着页面会以为已改过初始密码），
+也容易误删卷里别的东西。用受控开关：
+
+```bash
+cd /opt/workhub
+# 1) 确认超管凭据在（引导建号靠它，缺了会 503 且无人能登录）
+grep -n "PB_SUPERUSER" docker-compose.yml .env 2>/dev/null
+
+# 2) 临时打开清库开关（两个都要给，缺一即忽略）
+sudo sed -i 's|^\( *WORKHUB_RESET:\).*|\1 "1"|; s|^\( *WORKHUB_RESET_CONFIRM:\).*|\1 DELETE-ALL-DATA|' docker-compose.yml
+
+# 3) 拉新镜像并重启
+sudo docker compose pull && sudo docker compose up -d
+sudo docker logs -f workhub     # 看到「清库完成」与「站点已就绪」后 Ctrl-C
+
+# 4) ⚠️ 立刻关掉开关，否则每次重启都会清库
+sudo sed -i 's|^\( *WORKHUB_RESET:\).*|\1 ${WORKHUB_RESET:-}|; s|^\( *WORKHUB_RESET_CONFIRM:\).*|\1 ${WORKHUB_RESET_CONFIRM:-}|' docker-compose.yml
+sudo docker compose up -d
+```
+
+清库后**浏览器也要清站点数据**（F12 → Application → Storage → Clear site data）：
+旧的登录态与本地库残留会让页面以为还登录着。
+
+业务数据全部清零；已接入的 Agent 配对记录也在库里，需要在设置页重新生成配对码
+（`WORKHUB_RELAY_TOKEN` 本身在数据目录外，不受影响）。
 
 ## 排错
 

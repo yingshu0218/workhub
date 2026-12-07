@@ -32,7 +32,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { applyClientCors } from '../../scripts/client-cors.mjs'
 import { forwardHeaders } from './proxy-headers.mjs'
 import { createServer, request as httpRequest } from 'node:http'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
@@ -88,6 +88,61 @@ function startChild(name, cmd, args, env) {
   return child
 }
 
+/**
+ * 受控清库：`WORKHUB_RESET=1` 时在 PB 启动**之前**删掉业务数据，让实例回到
+ * 「全新空库」状态，从而重新出现页面首启引导（2026-11-18）。
+ *
+ * ## 为什么需要它
+ *
+ * 手工 `rm -rf ./data` 有三个坑：① 容易漏掉数据目录**之外**的标记文件
+ * （`.admin-initialized` 在 `dirname(PB_DATA_DIR)`，与 pb_data 同级）；
+ * ② 不知道该删哪些、怕误删挂载卷里的其它东西；③ 删完还得记得超管凭据要留着。
+ * 这里把「回到空库」这件事收进一个显式开关，日志写清删了什么。
+ *
+ * ## 删除范围（刻意保守）
+ *
+ * 只删 PB 库目录本身（`PB_DATA_DIR`）与两个标记文件。**不删** `PB_MIGRATIONS_DIR`
+ * —— 它是代码（镜像自带），删了会让 PB 启动时重新跑迁移，语义上没坏但完全没必要。
+ * 也**不碰** relay token 文件：清库不该让已接入的 Agent 凭据失效之外的副作用发生。
+ *
+ * ## 为什么必须要求第二个确认值
+ *
+ * `WORKHUB_RESET=1` 单值太容易误触（compose 里留着一行就每次启动都清库）。
+ * 因此要求同时给出 `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。这个串故意取得
+ * 刺眼 —— 复制粘贴时人会停下来看一眼。
+ */
+function resetDataIfRequested() {
+  if (process.env.WORKHUB_RESET !== '1') return
+  const confirm = process.env.WORKHUB_RESET_CONFIRM || ''
+  if (confirm !== 'DELETE-ALL-DATA') {
+    log('⚠️ WORKHUB_RESET=1 但 WORKHUB_RESET_CONFIRM 不匹配，已忽略（未删除任何数据）')
+    log('⚠️ 确认要清空全部业务数据时，两个变量都要给：')
+    log('⚠️   WORKHUB_RESET=1')
+    log('⚠️   WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA')
+    return
+  }
+
+  // 标记文件与 pb_data 同级（serve.mjs: dataDir = dirname(PB_DATA_DIR)）
+  const dataRoot = PB_DATA_DIR.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/'
+  const markers = [join(dataRoot, '.admin-initialized')]
+
+  log('🗑️ WORKHUB_RESET 已确认，开始清空业务数据（不可恢复）…')
+  if (existsSync(PB_DATA_DIR)) {
+    rmSync(PB_DATA_DIR, { recursive: true, force: true })
+    log(`🗑️ 已删除 PB 库目录：${PB_DATA_DIR}`)
+  } else {
+    log(`🗑️ PB 库目录不存在（${PB_DATA_DIR}），跳过`)
+  }
+  for (const marker of markers) {
+    if (existsSync(marker)) {
+      rmSync(marker, { force: true })
+      log(`🗑️ 已删除标记文件：${marker}`)
+    }
+  }
+  log('🗑️ 清库完成：实例已回到全新空库状态，页面将出现首启引导')
+  log('⚠️ 请立刻从 compose 里去掉 WORKHUB_RESET / WORKHUB_RESET_CONFIRM，否则每次重启都会清库')
+}
+
 function bootstrapSuperuser() {
   if (!PB_SUPERUSER || !PB_SUPERUSER_PASSWORD) {
     log('未提供 PB_SUPERUSER / PB_SUPERUSER_PASSWORD，跳过超管初始化')
@@ -115,20 +170,32 @@ async function pbToken() {  const res = await fetch(`http://${PB_HTTP}/api/colle
 /**
  * 确保「应用内登录」的管理员账号存在（2026-10-28）。
  *
- * 为什么必须由容器做：`users` 集合的 createRule 是 Locked（禁止自助注册），而首个账号
- * 总得有人创建 —— 超管凭据只存在于容器环境变量里，页面拿不到，也不该拿到。
+ * ## 2026-11-18：默认不再自动建号
  *
- * 幂等：账号已存在就跳过。未配置账号/密码则整体跳过，此时 serve 的 `/relay/auth-status`
- * 回 `enabled:false`，页面**不启用登录**（fail-open）—— 宁可先不挡，也不能因为 env 配错
- * 把唯一的管理员锁在门外。
+ * 这条路径原本是「首个账号只能由容器建」时代的产物。它与页面首启引导**互相排斥**：
+ * `users` 一非空，`/setup/status` 的判据就不成立，引导直接不出现 —— 用户永远没机会
+ * 自己设账号密码，也起不了工作空间名。旧部署的 compose 里还留着 `admin` / `password`
+ * 这组公开可知的默认值，清库重装后会被它抢先建号。
  *
- * 失败只告警不阻断启动：站点起不来比少一道门更糟。
+ * 因此改成**显式 opt-in**：只有 `WORKHUB_ADMIN_BOOTSTRAP=1` 时才按 env 建号，
+ * 默认走页面引导（`scripts/setupRoutes.mjs`）。env 里留着账号密码不再有副作用。
+ *
+ * 为什么保留开关而不是删掉：env 建号是「引导坏了」时的自救入口，且已配好的部署
+ * 不会因为这次改动突然失去管理员。
+ *
+ * 幂等：账号已存在就跳过。失败只告警不阻断启动 —— 站点起不来比少一道门更糟。
  */
 async function ensureAppUser() {
   const user = (process.env.WORKHUB_ADMIN_USER || '').trim()
   const pass = process.env.WORKHUB_ADMIN_PASSWORD || ''
   if (!user || !pass) {
-    log('未配置 WORKHUB_ADMIN_USER / WORKHUB_ADMIN_PASSWORD，跳过应用管理员创建（页面登录不启用）')
+    log('未配置 WORKHUB_ADMIN_USER / WORKHUB_ADMIN_PASSWORD，跳过应用管理员创建（走页面首启引导）')
+    return
+  }
+  if (process.env.WORKHUB_ADMIN_BOOTSTRAP !== '1') {
+    // 这条日志刻意写清后果：env 里留着账号密码本身无害，但用户可能以为「配了就会建」。
+    log(`检测到 WORKHUB_ADMIN_USER（${user}），但未设 WORKHUB_ADMIN_BOOTSTRAP=1 —— 不自动建号，走页面首启引导`)
+    log('  如需按 env 建号（例如引导不可用时自救），显式设置 WORKHUB_ADMIN_BOOTSTRAP=1')
     return
   }
   try {
@@ -323,10 +390,24 @@ async function main() {
   if (!existsSync(PB_BIN)) throw new Error(`找不到 PocketBase 二进制：${PB_BIN}`)
   if (!existsSync(join(APP_DIR, 'dist', 'index.html'))) throw new Error('找不到前端产物 /app/dist/index.html')
 
+  // ⚠️ 顺序：清库必须先于 mkdir —— 它要删的就是 PB_DATA_DIR 本身，
+  // 先建后删等于白删（目录还在，PB 起来照样读到旧库）。
+  resetDataIfRequested()
+
   mkdirSync(PB_DATA_DIR, { recursive: true })
   mkdirSync(PB_MIGRATIONS_DIR, { recursive: true })
 
   bootstrapSuperuser()
+
+  // 超管凭据是页面首启引导的**硬依赖**：`/setup/status` 与 `/setup/user` 都要用它
+  // （users.createRule 是 Locked，页面建不出账号）。缺了它，`/setup/status` 会回
+  // 503 + needsSetup:false，页面回落到登录表单 —— 而库里一个账号都没有，
+  // 用户被彻底锁在门外，且日志里看不出原因。这里提前把话说清楚。
+  if (!PB_SUPERUSER || !PB_SUPERUSER_PASSWORD) {
+    log('⚠️⚠️ 未提供 PB_SUPERUSER / PB_SUPERUSER_PASSWORD：页面首启引导将不可用！')
+    log('⚠️⚠️ 空库时 /setup/status 会回 503，页面回落到登录表单，而库里没有任何账号 —— 无人能登录。')
+    log('⚠️⚠️ 请在 compose 或 .env 里补上这两项后重启容器。')
+  }
 
   log(`启动 PocketBase：${PB_HTTP}（数据 ${PB_DATA_DIR}）`)
   startChild('pocketbase', PB_BIN, [
@@ -346,11 +427,16 @@ async function main() {
 
   await waitFor(`http://${PB_HTTP}/api/health`, 60_000, 'PocketBase')
   log('PocketBase 已就绪')
+
+  // ⚠️ 顺序不能改：集合导入必须在任何建号之前。
+  // `/api/workhub/initialize`（建号 + 落默认工作空间）要读写 `users` / `command_state` /
+  // `workspaces`；这些表由 PB 迁移链创建，而 `importCollectionsIfFresh` 负责把
+  // collections.json 里的规则补齐。空库首启时若先建号，会撞上「表还没建好」。
+  await importCollectionsIfFresh()
+
   await ensureAppUser()
   await waitFor(`http://${WEB_HOST}:${WEB_PORT}/`, 30_000, '站点')
   log('站点已就绪')
-
-  await importCollectionsIfFresh()
 
   const server = createServer((req, res) => {
     if(applyClientCors(req,res))return

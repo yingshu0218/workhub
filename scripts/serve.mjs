@@ -138,11 +138,20 @@ const { token: relayToken, source: tokenSource } = resolveRelayToken()
 /**
  * 页面是否启用登录（2026-10-28）。
  *
- * 判据只有一条：容器里配了管理员账号/密码（`entrypoint.mjs#ensureAppUser` 据此创建账号）。
+ * 判据：容器里配了管理员账号/密码（`entrypoint.mjs#ensureAppUser` 据此创建账号）。
  * 刻意只回布尔，不回账号名、不需要鉴权 —— 这点信息不构成风险，而**fail-open** 很关键：
  * 配错 env 时如果页面仍强制登录，唯一的管理员会被锁在门外，且没有任何自救入口。
+ *
+ * 2026-11-18：`ensureAppUser` 改成 `WORKHUB_ADMIN_BOOTSTRAP=1` 才建号，这里必须同口径 ——
+ * 否则「没建号但页面强制登录」会把所有人关在门外，而库里一个账号都没有。
+ * 注意 `/relay/auth-status` 还有 `registered`（users 已有账号）与 `NODE_ENV=production`
+ * 两条判据兜底，所以正常部署不受影响。
  */
-const authEnabled = Boolean((process.env.WORKHUB_ADMIN_USER || '').trim() && process.env.WORKHUB_ADMIN_PASSWORD)
+const authEnabled = Boolean(
+  (process.env.WORKHUB_ADMIN_USER || '').trim() &&
+    process.env.WORKHUB_ADMIN_PASSWORD &&
+    process.env.WORKHUB_ADMIN_BOOTSTRAP === '1',
+)
 
 /** 容器内 PocketBase 基址（setup 与登录态校验共用） */
 const pbBase = (process.env.WORKHUB_PB_URL || `http://${process.env.PB_HTTP || '127.0.0.1:8090'}`).replace(/\/+$/, '')
