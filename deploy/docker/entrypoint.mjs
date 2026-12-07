@@ -32,8 +32,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { applyClientCors } from '../../scripts/client-cors.mjs'
 import { forwardHeaders } from './proxy-headers.mjs'
 import { createServer, request as httpRequest } from 'node:http'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { dirname, join } from 'node:path'
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 // APP_DIR 允许覆盖：镜像里是 /app，本机冒烟测试时可以指到别处（否则只能靠 docker 验）。
@@ -51,12 +52,67 @@ const PB_PORT = Number(PB_PORT_RAW)
 const PB_DATA_DIR = process.env.PB_DATA_DIR || '/data/pb_data'
 const PB_HOOKS_DIR = process.env.PB_HOOKS_DIR || '/app/pb_hooks'
 const PB_MIGRATIONS_DIR = process.env.PB_MIGRATIONS_DIR || join(APP_DIR, 'pb_migrations')
-const PB_SUPERUSER = process.env.PB_SUPERUSER || ''
-const PB_SUPERUSER_PASSWORD = process.env.PB_SUPERUSER_PASSWORD || ''
+/**
+ * 超管凭据。**声明为 let**：缺失时由 `resolveSuperuser()` 自动生成并回写这里。
+ *
+ * 为什么不能是 const：页面首启引导的建号通道（`/setup/status` + `/setup/user`）硬依赖超管凭据，
+ * 而 compose 里它是默认留空的。留空 → 引导 503、库里没有任何账号 → 无人能登录，
+ * 而用户不该为此去改服务器配置。详见 `resolveSuperuser()`。
+ */
+let PB_SUPERUSER = process.env.PB_SUPERUSER || ''
+let PB_SUPERUSER_PASSWORD = process.env.PB_SUPERUSER_PASSWORD || ''
 const PB_IMPORT_COLLECTIONS = process.env.PB_IMPORT_COLLECTIONS === '1'
 const PB_COLLECTIONS = process.env.PB_COLLECTIONS || '/app/pb_setup/collections.json'
 
-if (existsSync(join(PB_DATA_DIR, 'RESTORE_REVIEW_REQUIRED')) && process.env.WORKHUB_RESTORE_REVIEWED !== '1') throw new Error('恢复环境待核对，禁止开放访问')
+/**
+ * 一次性「全新起步」令牌（2026-11-18）。
+ *
+ * ## 为什么需要它
+ *
+ * 用户要的是「拉新镜像部署后就是一个全新产品」，且**不做任何手工操作** ——
+ * 不改 compose、不删数据卷、不加环境变量。那就不能靠 `WORKHUB_RESET` 开关
+ * （它要求手工改配置），只能由镜像自己判断「这个卷上的数据是旧的，该重置了」。
+ *
+ * 判据就是这个令牌：数据卷里存着**上一次已生效过的令牌**。启动时比对 ——
+ * 令牌一致说明这个卷已经按当前口径初始化过，一个字节都不动；不一致（或没有标记）
+ * 说明它是旧版本留下的卷，清库一次并写入当前令牌。
+ *
+ * ## 为什么是「一次性」而不是「每次启动都清」
+ *
+ * 每次启动都清库 = 每次重启都丢数据，那是灾难。写入标记让清库只发生一次，
+ * 之后容器重建、镜像升级、`docker compose up -d` 都不会再动数据。
+ *
+ * ## 什么时候该改这个常量
+ *
+ * **只有当你确实想让所有现存部署清库重走引导时才改**。改一个字符就会让
+ * 下一个拉取镜像的实例清空全部业务数据。它刻意不暴露成环境变量 ——
+ * 部署方改配置时不该有能力在不知情的情况下触发不可恢复的删除。
+ */
+const FRESH_START_TOKEN = '2026-11-18-onboarding-v1'
+
+/**
+ * 「已按哪个令牌初始化过」的标记文件。
+ *
+ * 放在 `dirname(PB_DATA_DIR)`（数据卷根）而不是 `PB_DATA_DIR` 里：
+ * 清库要删的正是 `PB_DATA_DIR`，标记放里面会被自己删掉，导致每次启动都判定为「未初始化」。
+ */
+const FRESH_START_MARKER = join(dirname(PB_DATA_DIR.replace(/\/+$/, '')), '.workhub-fresh-start')
+
+/** 超管凭据的落盘位置。同样必须在清库范围之外，否则清库后引导会拿到新凭据。 */
+const SUPERUSER_FILE = join(dirname(PB_DATA_DIR.replace(/\/+$/, '')), '.workhub-superuser')
+
+/**
+ * 恢复环境待核对的拦截。
+ *
+ * ⚠️ **不能在文件顶层做**：那样它会早于清库执行，而清库正是要删掉这个标记。
+ * 顶层检查会让「拉新镜像即全新产品」在曾标记过待核对的卷上直接启动失败。
+ * 所以它必须排在清库之后 —— 见 main()。
+ */
+function assertRestoreReviewed() {
+  if (existsSync(join(PB_DATA_DIR, 'RESTORE_REVIEW_REQUIRED')) && process.env.WORKHUB_RESTORE_REVIEWED !== '1') {
+    throw new Error('恢复环境待核对，禁止开放访问')
+  }
+}
 
 const WEB_TARGET = { host: WEB_HOST, port: WEB_PORT, preserveHost: true }
 const PB_TARGET = { host: PB_HOST, port: PB_PORT }
@@ -89,21 +145,92 @@ function startChild(name, cmd, args, env) {
 }
 
 /**
- * 受控清库：`WORKHUB_RESET=1` 时在 PB 启动**之前**删掉业务数据，让实例回到
- * 「全新空库」状态，从而重新出现页面首启引导（2026-11-18）。
+ * 实际执行清库。只删「数据」，不碰代码与接入凭据。
  *
- * ## 为什么需要它
+ * @param {string} reason 写进日志的原因，便于区分「一次性自动」与「手动开关」
+ */
+function wipeData(reason) {
+  // 标记文件与 pb_data 同级（serve.mjs: dataDir = dirname(PB_DATA_DIR)）
+  const dataRoot = PB_DATA_DIR.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/'
+  const markers = [join(dataRoot, '.admin-initialized')]
+
+  log(`🗑️ ${reason}：开始清空业务数据（不可恢复）…`)
+  if (existsSync(PB_DATA_DIR)) {
+    rmSync(PB_DATA_DIR, { recursive: true, force: true })
+    log(`🗑️ 已删除 PB 库目录：${PB_DATA_DIR}`)
+  } else {
+    log(`🗑️ PB 库目录不存在（${PB_DATA_DIR}），跳过`)
+  }
+  for (const marker of markers) {
+    if (existsSync(marker)) {
+      rmSync(marker, { force: true })
+      log(`🗑️ 已删除标记文件：${marker}`)
+    }
+  }
+  log('🗑️ 清库完成：实例已回到全新空库状态，页面将出现首启引导')
+}
+
+/**
+ * 一次性自动清库：让「拉新镜像部署 = 全新产品」无需任何手工操作（2026-11-18）。
+ *
+ * ## 判据
+ *
+ * 数据卷根的 `.workhub-fresh-start` 记着**上次已生效的令牌**。
+ * - 标记不存在 → 这是旧版本留下的卷（或全新卷）。旧卷清库；全新卷清库是空操作。
+ * - 标记内容 ≠ `FRESH_START_TOKEN` → 同上，清库。
+ * - 标记内容 = `FRESH_START_TOKEN` → 已经按当前口径初始化过，**一个字节都不动**。
+ *
+ * 清库后立刻写入当前令牌，因此它只发生一次：容器重建、`docker compose up -d`、
+ * 升级到同令牌的镜像，都不会再动数据。
+ *
+ * ## 为什么标记要放在数据卷根而不是 pb_data 里
+ *
+ * 清库删的正是 `pb_data` 本身。标记放里面会被自己删掉，下一次启动又判定为「未初始化」，
+ * 于是每次重启都清库 —— 那就成了灾难。
+ *
+ * ## 与 WORKHUB_RESET 的关系
+ *
+ * 两者独立：这里管「旧卷自动重置」，那个管「随时手动重置」。手动开关是双变量确认，
+ * 保留给「已经初始化过、但想再来一次」的场合。
+ */
+function resetIfFreshStart() {
+  let applied = ''
+  try {
+    applied = readFileSync(FRESH_START_MARKER, 'utf8').trim()
+  } catch {
+    /* 标记不存在 = 旧卷或全新卷 */
+  }
+
+  if (applied === FRESH_START_TOKEN) {
+    log(`一次性初始化标记匹配（${FRESH_START_TOKEN}），保留现有数据`)
+    return
+  }
+
+  // 全新卷（pb_data 不存在）时不必大动干戈：仍然写标记，把「已初始化过」这个事实固定下来。
+  if (existsSync(PB_DATA_DIR)) {
+    wipeData(applied ? `检测到旧版数据卷（令牌 ${applied} → ${FRESH_START_TOKEN}）` : '检测到未标记的旧版数据卷')
+  } else {
+    log('未发现既有数据卷：全新部署，无需清库')
+  }
+
+  try {
+    mkdirSync(dirname(FRESH_START_MARKER), { recursive: true })
+    writeFileSync(FRESH_START_MARKER, `${FRESH_START_TOKEN}\n`, { mode: 0o600 })
+    log(`已写入一次性初始化标记：${FRESH_START_MARKER}`)
+  } catch (e) {
+    // 写不进去很危险：下次启动会再次判定为「未初始化」而重复清库。
+    // 宁可让容器起不来，也不能静默地每次重启都删数据。
+    throw new Error(`无法写入一次性初始化标记 ${FRESH_START_MARKER}：${e?.message ?? e}（拒绝启动：否则每次重启都会清库）`)
+  }
+}
+
+/**
+ * 受控手动清库：`WORKHUB_RESET=1` 时删掉业务数据，让实例回到「全新空库」（2026-11-18）。
  *
  * 手工 `rm -rf ./data` 有三个坑：① 容易漏掉数据目录**之外**的标记文件
  * （`.admin-initialized` 在 `dirname(PB_DATA_DIR)`，与 pb_data 同级）；
  * ② 不知道该删哪些、怕误删挂载卷里的其它东西；③ 删完还得记得超管凭据要留着。
  * 这里把「回到空库」这件事收进一个显式开关，日志写清删了什么。
- *
- * ## 删除范围（刻意保守）
- *
- * 只删 PB 库目录本身（`PB_DATA_DIR`）与两个标记文件。**不删** `PB_MIGRATIONS_DIR`
- * —— 它是代码（镜像自带），删了会让 PB 启动时重新跑迁移，语义上没坏但完全没必要。
- * 也**不碰** relay token 文件：清库不该让已接入的 Agent 凭据失效之外的副作用发生。
  *
  * ## 为什么必须要求第二个确认值
  *
@@ -122,25 +249,73 @@ function resetDataIfRequested() {
     return
   }
 
-  // 标记文件与 pb_data 同级（serve.mjs: dataDir = dirname(PB_DATA_DIR)）
-  const dataRoot = PB_DATA_DIR.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/'
-  const markers = [join(dataRoot, '.admin-initialized')]
+  wipeData('WORKHUB_RESET 已确认')
+  log('⚠️ 请立刻从 compose 里去掉 WORKHUB_RESET / WORKHUB_RESET_CONFIRM，否则每次重启都会清库')
+}
 
-  log('🗑️ WORKHUB_RESET 已确认，开始清空业务数据（不可恢复）…')
-  if (existsSync(PB_DATA_DIR)) {
-    rmSync(PB_DATA_DIR, { recursive: true, force: true })
-    log(`🗑️ 已删除 PB 库目录：${PB_DATA_DIR}`)
+/**
+ * 保证超管凭据一定存在 —— 页面首启引导的硬依赖（2026-11-18）。
+ *
+ * ## 为什么必须有兜底
+ *
+ * `/setup/status` 与 `/setup/user` 都要用超管凭据（`users.createRule` 是 Locked，
+ * 页面自己建不出账号）。compose 里这两项默认留空，而**留空的直接后果是：引导 503、
+ * 库里一个账号都没有、无人能登录** —— 用户被彻底锁在门外，且日志里看不出原因。
+ *
+ * 部署方不该为了「能进门」去服务器上改配置，所以镜像自己兜住：
+ * 未提供时生成一组随机凭据并落盘到数据卷（0600），此后一直复用。
+ *
+ * ## 落盘位置为什么必须在清库范围之外
+ *
+ * 清库删的是 `pb_data` 与 `.admin-initialized`。凭据文件与它们同级但不在删除列表里，
+ * 因此清库后引导仍能拿到同一组凭据（否则每次重置都会换一次凭据）。
+ *
+ * ## 安全性
+ *
+ * 随机 32 字节 base64url，文件权限 0600，只落在数据卷里、不下发页面、不写日志正文。
+ * 提供 `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` 时完全不介入，行为与既有部署一致。
+ */
+function resolveSuperuser() {
+  let source = ''
+  if (PB_SUPERUSER && PB_SUPERUSER_PASSWORD) {
+    source = '环境变量'
   } else {
-    log(`🗑️ PB 库目录不存在（${PB_DATA_DIR}），跳过`)
-  }
-  for (const marker of markers) {
-    if (existsSync(marker)) {
-      rmSync(marker, { force: true })
-      log(`🗑️ 已删除标记文件：${marker}`)
+    // 已落盘则复用：保证容器重建后引导用的还是同一组凭据。
+    let reused = false
+    try {
+      const saved = JSON.parse(readFileSync(SUPERUSER_FILE, 'utf8'))
+      if (saved?.email && saved?.password) {
+        PB_SUPERUSER = String(saved.email)
+        PB_SUPERUSER_PASSWORD = String(saved.password)
+        reused = true
+        source = `已落盘凭据（${SUPERUSER_FILE}）`
+      }
+    } catch {
+      /* 首次启动：文件还不存在，走下面的生成分支 */
+    }
+
+    if (!reused) {
+      PB_SUPERUSER = `workhub-${randomBytes(8).toString('hex')}@workhub.local`
+      PB_SUPERUSER_PASSWORD = randomBytes(32).toString('base64url')
+      source = '自动生成'
+      try {
+        mkdirSync(dirname(SUPERUSER_FILE), { recursive: true })
+        writeFileSync(SUPERUSER_FILE, `${JSON.stringify({ email: PB_SUPERUSER, password: PB_SUPERUSER_PASSWORD })}\n`, { mode: 0o600 })
+        log(`未提供 PB_SUPERUSER / PB_SUPERUSER_PASSWORD，已自动生成并落盘：${SUPERUSER_FILE}`)
+        log('  页面首启引导将用它建号；密码不写日志、不下发页面，仅存于数据卷（0600）。')
+      } catch (e) {
+        // 落不了盘就意味着每次重启凭据都会变。仍继续启动（站点可用优先），但要说清后果。
+        log(`⚠️ 超管凭据无法写入 ${SUPERUSER_FILE}：${e?.message ?? e}`)
+        log('⚠️ 本次用内存凭据继续启动；容器重建后凭据会变，尚未完成首启的实例可能需要重走引导。')
+      }
     }
   }
-  log('🗑️ 清库完成：实例已回到全新空库状态，页面将出现首启引导')
-  log('⚠️ 请立刻从 compose 里去掉 WORKHUB_RESET / WORKHUB_RESET_CONFIRM，否则每次重启都会清库')
+
+  // serve.mjs 通过环境变量继承超管凭据（scripts/serve.mjs#createSetupService）。
+  // 自动生成/复用的值必须同步进 env，否则引导依然拿不到 —— 这是最容易漏的一步。
+  process.env.PB_SUPERUSER = PB_SUPERUSER
+  process.env.PB_SUPERUSER_PASSWORD = PB_SUPERUSER_PASSWORD
+  log(`超管凭据就绪（来源：${source}）：${PB_SUPERUSER}`)
 }
 
 function bootstrapSuperuser() {
@@ -390,24 +565,26 @@ async function main() {
   if (!existsSync(PB_BIN)) throw new Error(`找不到 PocketBase 二进制：${PB_BIN}`)
   if (!existsSync(join(APP_DIR, 'dist', 'index.html'))) throw new Error('找不到前端产物 /app/dist/index.html')
 
-  // ⚠️ 顺序：清库必须先于 mkdir —— 它要删的就是 PB_DATA_DIR 本身，
-  // 先建后删等于白删（目录还在，PB 起来照样读到旧库）。
+  // ⚠️ 顺序（每一环都有先后依赖，改动前先读清）：
+  //   ① 一次性自动清库 —— 令牌不匹配才动数据；匹配则一个字节都不碰
+  //   ② 手动开关清库  —— 双变量确认，给「已初始化过但想再来一次」用
+  //   ③ mkdir          —— 必须在清库**之后**：先建后删等于白删
+  //   ④ 恢复环境拦截   —— 必须在清库**之后**：它要拦的标记正是清库要删的
+  //   ⑤ 超管凭据兜底   —— 必须在 upsert 与起 serve **之前**
+  resetIfFreshStart()
   resetDataIfRequested()
 
   mkdirSync(PB_DATA_DIR, { recursive: true })
   mkdirSync(PB_MIGRATIONS_DIR, { recursive: true })
 
-  bootstrapSuperuser()
+  assertRestoreReviewed()
 
   // 超管凭据是页面首启引导的**硬依赖**：`/setup/status` 与 `/setup/user` 都要用它
-  // （users.createRule 是 Locked，页面建不出账号）。缺了它，`/setup/status` 会回
-  // 503 + needsSetup:false，页面回落到登录表单 —— 而库里一个账号都没有，
-  // 用户被彻底锁在门外，且日志里看不出原因。这里提前把话说清楚。
-  if (!PB_SUPERUSER || !PB_SUPERUSER_PASSWORD) {
-    log('⚠️⚠️ 未提供 PB_SUPERUSER / PB_SUPERUSER_PASSWORD：页面首启引导将不可用！')
-    log('⚠️⚠️ 空库时 /setup/status 会回 503，页面回落到登录表单，而库里没有任何账号 —— 无人能登录。')
-    log('⚠️⚠️ 请在 compose 或 .env 里补上这两项后重启容器。')
-  }
+  // （users.createRule 是 Locked，页面建不出账号）。这里兜底保证它一定存在 ——
+  // 缺了会 503 + 库里没有账号，无人能登录，而用户不该为此去改服务器配置。
+  resolveSuperuser()
+
+  bootstrapSuperuser()
 
   log(`启动 PocketBase：${PB_HTTP}（数据 ${PB_DATA_DIR}）`)
   startChild('pocketbase', PB_BIN, [

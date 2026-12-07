@@ -35,14 +35,14 @@ docker run -d --name workhub \
 |---|---|---|
 | `PUBLIC_PORT` | `80` | **容器对外唯一端口**（容器内由入口脚本做同源路由） |
 | `WORKHUB_RELAY_TOKEN` | 随机 | Agent 桥的接入 token。**生产必须显式给**，否则每次重建都换 |
-| `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` | 空 | 两者**同时提供**时，启动前自动 `superuser upsert`（幂等）。⚠️ **这两项是页面首启引导的硬依赖** —— `/setup/status` 与 `/setup/user` 都要用它（`users.createRule` 是 Locked，页面建不出账号）。留空 → 空库时引导不可用，页面回落到登录表单而库里没有账号，**无人能登录** |
+| `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` | 空 | 两者**同时提供**时，启动前自动 `superuser upsert`（幂等）。⚠️ 这两项是页面首启引导的硬依赖（`users.createRule` 是 Locked，页面建不出账号），但**留空也能用** —— 缺失时 entrypoint 自动生成随机凭据并落盘到数据卷 `.workhub-superuser`（0600），密码不写日志、不下发页面 |
 | `PB_IMPORT_COLLECTIONS` | `0` | 设 `1` 时，**仅当 `collections.json` 里声明的集合一个都不存在**（= 全新空库）才导入 |
 | `PB_DATA_DIR` | `/data/pb_data` | PB 数据库目录 —— **必须挂卷**，否则重建即丢数据 |
 | `PB_HTTP` | `127.0.0.1:8090` | PB 监听地址（容器内回环，不对外） |
 | `PORT` / `HOST` | `9001` / `127.0.0.1` | 内部 serve.mjs 的端口/地址（不对外） |
 | `WORKHUB_ADMIN_USER` / `WORKHUB_ADMIN_PASSWORD` | 空 / 空（compose 默认） | **兜底管理员**（2026-11-18 起需配合下一项才生效）。`users.createRule` 是 Locked，只能由服务端建 |
 | `WORKHUB_ADMIN_BOOTSTRAP` | 空 | 设 `1` 时才按上面两项建号。**默认不建** —— env 建号会让 `users` 非空，页面首启引导随即不出现，用户永远没机会自己设账号密码与工作空间名。留着账号密码但不给这个开关**不会**建号，也**不会**挡引导 |
-| `WORKHUB_RESET` / `WORKHUB_RESET_CONFIRM` | 空 / 空 | **清空业务数据并重走引导**。两个都要给：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。缺一即忽略（防 compose 残留误触）。生效后启动前删掉 PB 库目录与 `.admin-initialized` 标记。⚠️ 不可恢复，执行完**立刻**去掉这两行，否则每次重启都会清库 |
+| `WORKHUB_RESET` / `WORKHUB_RESET_CONFIRM` | 空 / 空 | **手动清库**（已初始化过、想立刻再来一次）。两个都要给：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。缺一即忽略（防 compose 残留误触）。⚠️ 不可恢复，执行完**立刻**去掉这两行。**日常部署不需要配** —— 旧数据卷由镜像内置的一次性令牌自动清库一次（见下文「方式一」） |
 
 ### 卷
 
@@ -70,8 +70,7 @@ docker run -d --name workhub \
 - **只在首启窗口可用**：判据是「`users` 为空」。建出第一个账号后 `/setup/user` 一律 409，
   接口自动失效，没有额外开关要关。
 - 创建动作走**超管凭据**（`PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD`，容器内继承，页面拿不到）。
-  这两项没配 → 接口回 503，页面回落到普通登录表单（此时库里没有账号，无人能登录；
-  容器日志会有 `⚠️⚠️` 告警）。
+  这两项没配也**不影响引导** —— entrypoint 会自动生成随机凭据并落盘（见下一节）。
 - 登录标识始终是**邮箱**：前端把用户名补成 `<用户名>@workhub.local` 再登录，`identityFields` **不需要**改动。
   首启时后端会 best-effort 补一个 `username` 展示字段，补不上也不影响建号。
   已有部署无需任何配置（旧的 `patch-users-auth` 脚本已删除）。
@@ -80,26 +79,53 @@ docker run -d --name workhub \
 
 ### 清空数据、重走引导
 
-判据是「`users` 为空」，所以要重走引导就得把库清干净。**不要手工 `rm -rf ./data`** ——
-容易漏掉与 `pb_data` 同级的 `.admin-initialized` 标记（留着页面会以为已改过初始密码），
-也容易误删卷里别的东西。用受控开关：
+判据是「`users` 为空」，所以要重走引导就得把库清干净。
+
+## 方式一：拉新镜像即可（零手工操作，2026-11-18）
 
 ```bash
 cd /opt/workhub
-# 1) 确认超管凭据在（引导建号靠它，缺了会 503 且无人能登录）
-grep -n "PB_SUPERUSER" docker-compose.yml .env 2>/dev/null
+sudo docker compose pull && sudo docker compose up -d
+sudo docker logs -f workhub   # 看到「清库完成」与「站点已就绪」后 Ctrl-C
+```
 
-# 2) 临时打开清库开关（两个都要给，缺一即忽略）
+镜像内置一次性令牌 `FRESH_START_TOKEN`（`entrypoint.mjs`）。启动时比对数据卷根的
+`.workhub-fresh-start`：令牌不匹配（或标记不存在）→ 判定为旧版数据卷，**自动清库一次**并写入令牌；
+令牌匹配 → **一个字节都不动**。因此：
+
+- 拉新镜像部署后直接就是全新产品，不需要改任何配置、不需要删数据卷。
+- 清库只发生一次。之后容器重建、`up -d`、升级到同令牌的镜像，都不会再动数据。
+- 令牌是**显式常量，不读环境变量** —— 部署方改配置时没有能力在不知情下触发不可恢复的删除。
+  只有刻意改这个常量，才会让下一次拉取镜像的实例清库。
+
+清库范围刻意保守：只删 `pb_data` 与 `.admin-initialized`。**不删**迁移目录（那是代码）、
+**不删** `relay-token`（删了已接入的 Agent 会全部失效）、**不删** `.workhub-superuser`。
+
+## 方式二：手动开关（已初始化过、想立刻再来一次）
+
+```bash
+cd /opt/workhub
+# 1) 临时打开清库开关（两个都要给，缺一即忽略）
 sudo sed -i 's|^\( *WORKHUB_RESET:\).*|\1 "1"|; s|^\( *WORKHUB_RESET_CONFIRM:\).*|\1 DELETE-ALL-DATA|' docker-compose.yml
 
-# 3) 拉新镜像并重启
-sudo docker compose pull && sudo docker compose up -d
+# 2) 重启
+sudo docker compose up -d
 sudo docker logs -f workhub     # 看到「清库完成」与「站点已就绪」后 Ctrl-C
 
-# 4) ⚠️ 立刻关掉开关，否则每次重启都会清库
+# 3) ⚠️ 立刻关掉开关，否则每次重启都会清库
 sudo sed -i 's|^\( *WORKHUB_RESET:\).*|\1 ${WORKHUB_RESET:-}|; s|^\( *WORKHUB_RESET_CONFIRM:\).*|\1 ${WORKHUB_RESET_CONFIRM:-}|' docker-compose.yml
 sudo docker compose up -d
 ```
+
+不要手工 `rm -rf ./data` —— 容易漏掉与 `pb_data` 同级的 `.admin-initialized` 标记
+（留着页面会以为已改过初始密码），也容易误删卷里别的东西。
+
+## 关于超管凭据
+
+**留空也能用**。`PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` 缺失时，entrypoint 会自动生成一组
+随机凭据并落盘到数据卷的 `.workhub-superuser`（0600）—— 密码不写日志、不下发页面。
+理由：引导建号硬依赖超管凭据，缺了会 `/setup/status` 503 + 库里没有任何账号 = 无人能登录，
+而部署方不该为了「能进门」去改服务器配置。只有需要固定超管账号时才显式填这两项。
 
 清库后**不需要**清浏览器站点数据。Web 端是「服务端唯一真源」模式（`isServerFirstWeb()`），
 浏览器里的 IndexedDB 只是**缓存镜像**，不是数据源：

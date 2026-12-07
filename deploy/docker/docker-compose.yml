@@ -48,10 +48,10 @@ services:
       # Agent 桥的接入 token。生产必须显式给 —— 缺省是随机生成，
       # 那样每次重建容器都会换掉，已接入的 Agent 全部失效。
       WORKHUB_RELAY_TOKEN: ${WORKHUB_RELAY_TOKEN:?WORKHUB_RELAY_TOKEN 必须显式提供（≥16 位）}
-      # 超管：两者同时提供时，容器启动前会幂等 upsert（改密码后重启即生效）。
-      # ⚠️ **这两项是页面首启引导的硬依赖**：`/setup/status` 与 `/setup/user` 都要用它
-      #    （users.createRule 是 Locked，页面建不出账号）。留空 → 空库时引导不可用，
-      #    页面回落到登录表单而库里没有账号，无人能登录。
+      # ── 超管凭据（页面首启引导的硬依赖）──
+      # `/setup/status` 与 `/setup/user` 都要用它（users.createRule 是 Locked，页面建不出账号）。
+      # **留空也能用**：entrypoint 会自动生成一组随机凭据并落盘到数据卷（0600），
+      # 密码不写日志、不下发页面。只有需要固定超管账号时才显式填这两项。
       PB_SUPERUSER: ${PB_SUPERUSER:-}
       PB_SUPERUSER_PASSWORD: ${PB_SUPERUSER_PASSWORD:-}
       # 仅当 collections.json 里声明的集合**一个都不存在**（= 全新空库）时才导入（幂等，只增不删）。
@@ -69,9 +69,11 @@ services:
       WORKHUB_ADMIN_USER: ${WORKHUB_ADMIN_USER:-}
       WORKHUB_ADMIN_PASSWORD: ${WORKHUB_ADMIN_PASSWORD:-}
       WORKHUB_ADMIN_BOOTSTRAP: ${WORKHUB_ADMIN_BOOTSTRAP:-}
-      # ── 清空业务数据并重走引导（2026-11-18）──
-      # 两个变量**都**要给才生效，缺一即忽略（防误触：compose 里留一行不会每次重启都清库）。
-      # 生效后启动前删掉 PB 库目录与 .admin-initialized 标记，实例回到全新空库。
+      # ── 清库重走引导 ──
+      # **正常部署不需要配这两项**：镜像内置一次性令牌，旧数据卷在首次启动时自动清库一次，
+      # 之后容器重建、升级、同版本重启都不会再动数据（见 entrypoint.mjs#FRESH_START_TOKEN）。
+      #
+      # 下面两个变量是给「已经初始化过、但想立刻再来一次」用的手动通道，两个**都**要给才生效。
       # ⚠️ 不可恢复。执行完**立刻**把这两行去掉，否则每次重启都会清库。
       WORKHUB_RESET: ${WORKHUB_RESET:-}
       WORKHUB_RESET_CONFIRM: ${WORKHUB_RESET_CONFIRM:-}
