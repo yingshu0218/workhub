@@ -438,6 +438,17 @@ export function eventFeed(h: PersonalHost, d: Record<string, unknown>, take: num
   const q = text(d.q, 120).toLocaleLowerCase()
   return out.filter(r => (!d.sourceType || d.sourceType === r.sourceType) && (!q || r.sourceType === 'activity' || String(r.record.title || r.record.summary || '').toLocaleLowerCase().includes(q))).sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, take)
 }
+export function resolvePersonal(h: PersonalHost, table: 'customers' | 'projects', d: Record<string, unknown>) {
+  if (!h.can(table)) fail('FORBIDDEN', table)
+  if (d.id) return { status: 'resolved', candidates: [{ ...projectRecord(h, table, live(h, table, String(d.id))), match: 'id' }], id: d.id }
+  const q = requireText(d.query, '请提供姓名、别名或身份线索', 120).toLocaleLowerCase()
+  const pool = h.select(table, { where: { deleted: 0 }, projection:'list', limit: 20001 })
+  if (pool.length > 20000) fail('LIMIT_EXCEEDED', '请使用明确 ID')
+  const ranked = pool.map(r => { const aliases = strings(r.aliases); const name = String(r.name || '').toLocaleLowerCase(); const exactIdentity = d.identity && [r.email, r.phone, r.wechat].includes(d.identity); return { r, rank: exactIdentity ? 0 : name === q ? 1 : aliases.some(s => s.toLocaleLowerCase() === q) ? 2 : (name.includes(q) || aliases.some(s => s.toLocaleLowerCase().includes(q))) ? 3 : 9 } }).filter(x => x.rank < 9).sort((a, b) => a.rank - b.rank || a.r.id.localeCompare(b.r.id))
+  const best = ranked.filter(x => x.rank === ranked[0]?.rank)
+  const resolved = best.length === 1 && (best[0].rank < 3 || ranked.length === 1)
+  return { status: resolved ? 'resolved' : 'ambiguous', ...(resolved ? { id: best[0].r.id } : {}), candidates: ranked.slice(0, 10).map(x => ({ ...projectRecord(h, table, x.r), match: ['identity', 'name', 'alias', 'fuzzy'][x.rank] })), truncated: ranked.length > 10, reason: resolved ? undefined : ranked.length ? '请选择具体身份，名称相同不会合并' : '未找到，请确认或在整组预览内新建' }
+}
 const storedPriorities = [...TODO_PRIORITY_LEVELS, ...Object.keys(LEGACY_PRIORITY_ALIAS)]
 
 export function taskSelection(h: PersonalHost, d: Record<string, unknown>): Select {
@@ -487,5 +498,10 @@ export function financeSelection(h: PersonalHost,d:Record<string,unknown>):Selec
   for(const target of targets){live(h,target.table,target.id);const next=new Set(links(h,target.table,target.id,20000).map(l=>other(l,target.table,target.id)).filter(r=>r.table==='transactions').map(r=>r.id));ids=ids?new Set([...ids].filter(id=>next.has(id))):next}
   return {where,...(ids?{ids:[...ids]}:{}),q:text(d.q,120),from:d.from==null?undefined:parseTime(d.from,String(d.timeZone || 'Asia/Shanghai')),to:d.to==null?undefined:rangeEnd(d.to,String(d.timeZone || 'Asia/Shanghai')),timeField:'occurredAt',sort:'-occurredAt,localId',projection:'list'}
 }
+export function financeRows(h:PersonalHost,d:Record<string,unknown>):Row[]{
+  const rows=h.select('transactions',{...financeSelection(h,d),limit:20001})
+  if(rows.length>20000)fail('LIMIT_EXCEEDED','请缩小财务范围')
+  return rows
+}
 
-export { financeTotals, stable }
+export { financeTotals, stable, links as personalLinks, other as otherEndpoint, pick as pickFields }
