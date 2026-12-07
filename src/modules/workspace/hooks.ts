@@ -28,15 +28,3 @@ export function useWorkspaceName(): string {
   )
   return name ?? DEFAULT_WORKSPACE_NAME
 }
-
-/** 订阅整条工作空间记录（设置页要拿 role / createdAt 判断是否已建记录） */
-export function useWorkspace(): Workspace | undefined {
-  return useLiveQuery(
-    async () => {
-      const row = (await db.workspaces.get(DEFAULT_WORKSPACE_ID)) as Workspace | undefined
-      return row && !row.deleted ? row : undefined
-    },
-    [],
-    undefined,
-  )
-}
