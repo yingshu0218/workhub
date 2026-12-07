@@ -2,6 +2,11 @@
 /**
  * 寻鸽工作台 · 一键部署脚本（开发/测试环境专用）
  *
+ * ⚠️ **已停用（2026-12-08）**：本脚本服务的是 devtest 源码部署通道，该环境已停用；
+ *    `npm run deploy`（package.json 里已无此入口）与 `.deploy.env` 的 `DEPLOY_*` 均不再维护。
+ *    现役唯一通道是 CNB 构建镜像 → 正式站 `docker compose pull && up -d`，
+ *    见 `docs/Docker镜像构建与部署.md`。保留本文件仅为历史核对，**不要执行**。
+ *
  * 流程：git pull → 判定 schema 变更 → npm build → 打包 → scp 上传 → 远程
  *       （备份 → 导入 collections → 推前端 + hooks → 重启 PocketBase → 验证）
  *

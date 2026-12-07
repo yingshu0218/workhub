@@ -17,15 +17,16 @@
  *
  * ## 用法
  *
- *   npm run check:schema                                  # 用 .deploy.env 的 DEPLOY_*（测试站）
- *   npm run check:schema -- --prod                        # 用 .deploy.env 的 PROD_*（正式站）
+ *   npm run check:schema                                  # 用 .deploy.env 的 PROD_*（正式站，默认）
+ *   npm run check:schema -- --legacy                      # 用 .deploy.env 的 DEPLOY_*（原测试站，已停用）
  *   npm run check:schema -- --url https://team.fpigeon.fun
  *   npm run check:schema -- --url http://1.2.3.4:9001 --identity a@b.c --password xxx
  *
  * 凭据优先级：命令行 > 环境变量（WORKHUB_SUPERUSER / WORKHUB_SUPERUSER_PASSWORD）> .deploy.env 的对应段
  *
- * ⚠️ **正式站与测试站的超管是两套账号**（同名不同密码），故用 `--prod` 切段，
- * 不要手工 `--password "$(ssh …)"` —— 每次现取既要连服务器，也容易取错环境。
+ * ⚠️ 默认查**正式站**（`PROD_*` 段）。原测试站已于 2026-12-08 停用，`--legacy` 只为
+ * 历史核对保留（那条链路必然连不上）。不要手工 `--password "$(ssh …)"`
+ * —— 每次现取既要连服务器，也容易取错环境。
  *
  * ## 刻意不做的事
  * - 不自动导入、不自动建表 —— 改线上 schema 必须由人确认后执行（破坏性操作的既定纪律）；
@@ -110,16 +111,16 @@ async function main() {
   const env = readDeployEnv()
 
   /**
-   * `--prod` → 读 `PROD_*` 段（正式站），缺省 `DEPLOY_*`（测试站 / devtest）。
+   * 默认读 `PROD_*` 段（正式站）；`--legacy` 才读 `DEPLOY_*`（原测试站，2026-12-08 停用）。
    *
-   * 为什么要在脚本里区分：两个环境是**独立部署**，超管同名但密码不同
-   * （正式站以服务器 `/opt/workhub/.env` 为准，24 字符；测试站 20 字符）。
-   * 之前只能 `--password "$(ssh … grep …)"` 现取，每查一次要连一次服务器，
-   * 而 `.deploy.env` 本就被 gitignore —— 凭据落在那儿既安全又省事。
+   * 为什么要在脚本里区分：曾有两个独立部署、超管同名但密码不同
+   * （正式站以服务器 `/opt/workhub/.env` 为准，24 字符；原测试站 20 字符）。
+   * 现在只剩正式站，切段逻辑保留是为了让 `--legacy` 的历史核对不至于误连。
+   * 凭据放在 gitignore 的 `.deploy.env` 里，既安全又省事。
    */
-  const useProd = argv.includes('--prod')
+  const useProd = !argv.includes('--legacy')
   const P = useProd ? 'PROD' : 'DEPLOY'
-  const label = useProd ? '正式站' : '测试站'
+  const label = useProd ? '正式站' : '原测试站（已停用）'
 
   const base = (argOf(argv, '--url', env[`${P}_PUBLIC_URL`] || '') || '').replace(/\/+$/, '')
   const identity =

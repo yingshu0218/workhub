@@ -115,7 +115,7 @@ PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅
 
 ## 8. 接入 Agent（本项目自带的桥）
 
-静态目录有 **50 个业务工具**，schema 以 `src/agent/skillSource.ts` 为准。独立接入按本次凭据与部署域过滤，现行全域凭据可见 48 项（含 `confirm_preview`），另有历史 `habit:read` 时 49 项，仅 `todo:read` 时 5 项。独立凭据建联用 `link_link`，旧 `crm_addRelation` 仍接受原契约调用。六种 `preview_*` 统一使用 `commit_operation` 提交。
+静态目录有 **50 个业务工具**（2026-12-08 复核，`node scripts/gen-skills.mjs` 重新生成后与仓库零差异），schema 以 `src/agent/skillSource.ts` 为准。relay 另**无条件**注入内置的 `confirm_preview`（票据只能由 relay 签发），故 `tools/list` 上限 **51 项**。独立接入按本次凭据与部署域过滤，现行全域凭据可见 48 项（含 `confirm_preview`），另有历史 `habit:read` 时 49 项，仅 `todo:read` 时 5 项。独立凭据建联用 `link_link`，旧 `crm_addRelation` 仍接受原契约调用。六种 `preview_*` 统一使用 `commit_operation` 提交。
 远程 Agent 直连 `https://<站点>/relay/mcp`，标准 MCP over HTTP、`Authorization: Bearer <独立凭据>`；不需要仓库、本机进程或在线网页。
 
 - 主路径：拥有者登录 → 设置「Agent 接入」→ 按客户端名称生成限时、一次性的配对码。可把短码交给预期接入的 Agent 兑换；服务端只存配对码和长期凭据的散列，凭据可按接入名称单独撤销，恢复世代也会使旧凭据失效。

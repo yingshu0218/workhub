@@ -1,7 +1,7 @@
 # Docker 镜像构建与部署（Web 版）
 
 > 面向「**正式环境**」的交付通道：代码推 CNB → **CNB 流水线构建 docker 镜像** → VPS 上 `docker pull` 运行。
-> 测试环境的源码部署（`devtest` / `scripts/deploy.mjs`）是另一条通道，两者互不影响。
+> 测试环境的源码部署（`devtest` / `scripts/deploy.mjs`）**已于 2026-12-08 停用**；现役只有镜像这一条通道。
 >
 > 容器自身的运行参数（环境变量 / 卷 / 路由 / 排错）见 [`deploy/docker/README.md`](../deploy/docker/README.md)。
 
@@ -84,7 +84,7 @@ cnb registries list-package-tags --slug blueteam0715/workhub --type docker --nam
 | 项 | 值 |
 |---|---|
 | 站点 | **https://team.fpigeon.fun** |
-| 主机 | `1204pigeon` = `<PROD_HOST>`（`srv124`）。⚠️ 与测试环境 `devtest`（<TEST_HOST>）是**两台不同机器** |
+| 主机 | `1204pigeon` = `<PROD_HOST>`（`srv124`）。原测试环境 `devtest` 已于 2026-12-08 停用，现无第二台机器 |
 | 落点 | `/opt/workhub/`：`docker-compose.yml` + `.env`(权限 600) + `data/` |
 | 端口 | 只绑回环 **`127.0.0.1:8790`**（宿主端口 = 容器端口，内外一致）；对外由宿主 nginx 负责 TLS |
 | TLS | `/etc/nginx/certs/team.fpigeon.fun.crt` —— acme.sh **单独签发**（本域不属于 `*.honeypani.fun`，**不能复用那张泛域名证书**；且 acme.sh 无 DNS API 凭据 → 走 HTTP-01 + webroot `/var/www/acme`） |
@@ -182,13 +182,12 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<域名>/api/collection
 
 ## 6. 与其它部署通道的关系
 
-| 通道 | 目标 | 怎么更新 |
+| 通道 | 目标 | 状态 |
 |---|---|---|
-| **源码部署**（`scripts/deploy.mjs` → `devtest`） | 测试/开发 | `git pull` + `npm run build` + scp 产物 |
-| **镜像部署**（本文档） | 正式环境 | `docker pull` + 重建容器 |
+| ~~**源码部署**（`scripts/deploy.mjs` → `devtest`）~~ | 原测试/开发 | **已停用（2026-12-08）**：`npm run deploy` 与 `.deploy.env` 的 `DEPLOY_*` 不再维护，脚本仅作历史保留 |
+| **镜像部署**（本文档） | 正式环境 | ✅ 唯一在役通道 |
 
-两条通道**互不影响**：镜像通道只把「Web 产物 + relay + PocketBase」打进容器，
-不改服务器上的源码目录、也不碰测试环境的 nginx / systemd 单元。
+镜像通道只把「Web 产物 + relay + PocketBase」打进容器，不改服务器上的源码目录、也不碰原测试环境的 nginx / systemd 单元（两者均已停用）。
 
 ## 7. 排错速查
 

@@ -44,7 +44,7 @@ if (!existsSync(dist)) {
 // 显式开启：WORKHUB_SERVER_EXECUTOR=1 且存在 dist-server/server-executor.mjs 且提供 PB 地址。
 // 默认关闭（方案 §7.5 拍板：服务端能力默认全关，安全优先）。凭据走 env、不落盘不进日志：
 //   WORKHUB_PB_URL       PB 基址（执行器与 PB 同机 → http://127.0.0.1:<pb端口>）；必填
-//   WORKHUB_PB_ACCOUNT   users 账号；**可选** —— 集合 listRule 公开（实测测试站公开读）时匿名读即可
+//   WORKHUB_PB_ACCOUNT   users 账号；**可选** —— 集合 listRule 公开时匿名读即可
 //   WORKHUB_PB_PASSWORD  users 密码；可选（与 ACCOUNT 成对）
 let serverExecutor = null
 if (process.env.WORKHUB_SERVER_EXECUTOR === '1') {

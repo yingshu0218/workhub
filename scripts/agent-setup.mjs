@@ -71,10 +71,9 @@ export const SERVER_NAME = 'workhub'
 /**
  * 当前生效的凭据文件 —— `--env <name>` 会把它切到 `~/.workhub/relay.<name>.json`。
  *
- * 为什么需要多份：测试站与正式站是**两套独立部署**，relay token 完全不同
- * （2026-10-21 实测：拿正式站 token 连测试站，直接报「接入 token 无效」）。
- * 单份凭据意味着「去测试站验收 AI 桥」必须先覆盖掉正式站配置、验完再改回来 ——
- * 忘一次就是两头都连不上，而且从报错上看不出是自己忘改了。
+ * 为什么保留多份能力：曾被用来在**两套独立部署**（正式站 + 原测试站）之间隔离凭据 ——
+ * relay token 完全不同，混用直接报「接入 token 无效」。原测试站已于 2026-12-08 停用，
+ * 现在日常只需要一份；`--env` 仍保留，用于「临时指向另一台机器验证、不动正式站配置」。
  */
 let activeCredFile = CRED_FILE
 
@@ -234,7 +233,7 @@ const usage = () => `寻鸽工作台 · Agent 一键接入
   WORKHUB_RELAY_TOKEN        兼容已有凭据的环境变量，不要把 token 放在命令行参数中
   --credential-id <id>       选择已有的独立配对凭据（可与 --url、--check、--only 合用）
   --env <name>               把凭据存到 ~/.workhub/relay.<name>.json，且**不改 MCP 配置**
-                             （用途：去测试站验收桥，不动正式站那套配置；
+                             （用途：临时指向另一台机器验证，不动正式站那套配置；
                                配 --check 即「用该环境凭据自检」）
 
 写入范围
@@ -1368,7 +1367,7 @@ async function main() {
   /* ---- 2. 逐目标写入 ---- */
   // `--env` 模式只维护该环境的凭据，**不动各 Agent 的 MCP 配置**：
   // MCP 条目只有一套（server 名固定 workhub），改它等于把默认接入点从正式站切走 ——
-  // 而「不覆盖正式站配置」正是 --env 存在的理由。要真在测试站长期使用，
+  // 而「不覆盖正式站配置」正是 --env 存在的理由。要真在另一个环境长期使用，
   // 再手工给对应工具的 MCP 条目加 `WORKHUB_RELAY_CRED_FILE=<relay.<env>.json>`。
   if (opts.env) {
     process.stdout.write(
