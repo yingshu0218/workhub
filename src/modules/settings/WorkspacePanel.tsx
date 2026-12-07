@@ -6,7 +6,7 @@ import { useWorkspaceName } from '@/modules/workspace/hooks'
 import { DEFAULT_WORKSPACE_NAME, WORKSPACE_NAME_MAX } from '@/storage/workspace'
 
 /**
- * 工作空间改名面板（2026-11-18）。
+ * 工作空间改名面板（2026-12-07）。
  *
  * ## 为什么放在「账号与服务器」而不是「外观与偏好」
  *

@@ -3,7 +3,7 @@ import { DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_ROLE, WORKSPACE_NAME_MAX } from
 import type { Workspace } from '@/db/types'
 
 /**
- * 工作空间仓储（2026-11-18）。
+ * 工作空间仓储（2026-12-07）。
  *
  * ## 为什么单开一个文件而不是塞进 repositories/index.ts
  *

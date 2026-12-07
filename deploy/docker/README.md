@@ -40,7 +40,7 @@ docker run -d --name workhub \
 | `PB_DATA_DIR` | `/data/pb_data` | PB 数据库目录 —— **必须挂卷**，否则重建即丢数据 |
 | `PB_HTTP` | `127.0.0.1:8090` | PB 监听地址（容器内回环，不对外） |
 | `PORT` / `HOST` | `9001` / `127.0.0.1` | 内部 serve.mjs 的端口/地址（不对外） |
-| `WORKHUB_ADMIN_USER` / `WORKHUB_ADMIN_PASSWORD` | 空 / 空（compose 默认） | **兜底管理员**（2026-11-18 起需配合下一项才生效）。`users.createRule` 是 Locked，只能由服务端建 |
+| `WORKHUB_ADMIN_USER` / `WORKHUB_ADMIN_PASSWORD` | 空 / 空（compose 默认） | **兜底管理员**（2026-12-07 起需配合下一项才生效）。`users.createRule` 是 Locked，只能由服务端建 |
 | `WORKHUB_ADMIN_BOOTSTRAP` | 空 | 设 `1` 时才按上面两项建号。**默认不建** —— env 建号会让 `users` 非空，页面首启引导随即不出现，用户永远没机会自己设账号密码与工作空间名。留着账号密码但不给这个开关**不会**建号，也**不会**挡引导 |
 | `WORKHUB_RESET` / `WORKHUB_RESET_CONFIRM` | 空 / 空 | **手动清库**（已初始化过、想立刻再来一次）。两个都要给：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。缺一即忽略（防 compose 残留误触）。⚠️ 不可恢复，执行完**立刻**去掉这两行。**日常部署不需要配** —— 旧数据卷由镜像内置的一次性令牌自动清库一次（见下文「方式一」） |
 
@@ -81,7 +81,7 @@ docker run -d --name workhub \
 
 判据是「`users` 为空」，所以要重走引导就得把库清干净。
 
-## 方式一：拉新镜像即可（零手工操作，2026-11-18）
+## 方式一：拉新镜像即可（零手工操作，2026-12-07）
 
 ```bash
 cd /opt/workhub

@@ -103,10 +103,13 @@ scp deploy/docker/docker-compose.yml <host>:/tmp/ && \
   ssh <host> 'sudo mv /tmp/docker-compose.yml /opt/workhub/'
 # .env（600）里放 PB_SUPERUSER / PB_SUPERUSER_PASSWORD / WORKHUB_RELAY_TOKEN
 
-# ③ 拉镜像并启动 —— 以后每次更新只需要这两条
+# ③ 备份（升级前必做：2026-12-07 起，旧数据卷上「拉新镜像」会在启动前自动清库一次）
+ssh <host> 'cd /opt/workhub && mkdir -p backups && sudo tar czf backups/data-$(date +%Y%m%d-%H%M).tar.gz data'
+
+# ④ 拉镜像并启动 —— 以后每次更新只需要这两条
 ssh <host> 'cd /opt/workhub && sudo docker compose pull && sudo docker compose up -d'
 
-# ④ 验收
+# ⑤ 验收
 curl -sI https://team.fpigeon.fun/api/health | head -1                       # 200
 curl -s -o /dev/null -w '%{http_code}\n' https://team.fpigeon.fun/_/        # 200（PB 管理台）
 ```
@@ -114,6 +117,21 @@ curl -s -o /dev/null -w '%{http_code}\n' https://team.fpigeon.fun/_/        # 20
 ### 5.3 首次启动会做三件事（幂等，可安全重复）
 
 建/更新超管（若给了凭据）→ 等 PB 与站点就绪 → **库内为空时**导入 `pb_setup/collections.json`。
+
+⚠️ **全新起步（2026-12-07 起）：拉新镜像即全新产品，零手工操作。** `entrypoint.mjs` 内置一次性令牌
+`FRESH_START_TOKEN`；启动时比对数据卷根的 `.workhub-fresh-start` —— 不匹配（或无标记）即判定为旧版数据卷，
+**在 PB 启动前自动清库一次**并写入令牌；匹配则一个字节都不动。因此：
+
+- 旧数据卷（例如 11-03 的 `bcda2f6`）第一次拉新镜像会**清空业务数据**，日志顺序是「清库完成 → 集合导入 → 站点已就绪」，
+  集合导入显示的是「空库，开始导入集合」而不是「跳过导入」。这是预期，不是误重建。
+- 清库只删 `pb_data` 与同级 `.admin-initialized`；**不删**迁移目录（代码）、`relay-token`（删了已接入 Agent 全部失效）、
+  `.workhub-superuser`。
+- `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` 缺失时，entrypoint 自动生成随机凭据落盘（`data/.workhub-superuser`，0600，
+  密码不进日志、不下发页面）并同步进 `process.env` —— 首启引导建号硬依赖它，缺了会 503 且库里没有账号，无人能登录。
+- 手动再清一次：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`（两个都要给，缺一即忽略；
+  ⚠️ 不可恢复，**执行完立刻从 compose 里去掉这两行**，否则每次重启都清库）。
+- ⚠️ **`/data` 必须挂卷**：全删也不碰镜像，但删掉卷外的数据没有任何备份可救。
+
 
 ⚠️ **空库判据是「`collections.json` 里声明的集合一个都不存在」**，不是「有没有非 `_` 开头的集合」：
 PocketBase 首次启动会**自动建一个 `users` 集合**（不以 `_` 开头），用后者会把全新空库误判成
@@ -157,8 +175,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<域名>/api/collection
 # 关闭前 → 200（真的建出账号）；关闭后 → 403 "Only superusers can perform this action."
 ```
 
-⚠️ **这条设置存在数据卷里（`data.db`），不在代码里** —— 换机器 / 重建空库后会回到「公开注册」，
-需重新执行一次。新增账号改为在管理台 `users` 集合里手工 **New record**。
+⚠️ **这条设置存在数据卷里（`data.db`），不在代码里** —— 换机器 / 重建空库 / **2026-12-07 起每次「拉新镜像」自动清库**之后都会回到「公开注册」，需重新执行一次。`pb_setup/collections.json` 是 28 个集合、**不含 `users` 条目**（users 由 PB 自动创建），所以导入 schema 也带不上它。首个账号改用页面首启引导创建（`/setup/user`，仅 `users` 为空时可用），**不要再在管理台手工 New record**。
 
 ⚠️ 别忘了核对**副作用**：PATCH 应当只改规则。改完比对 `fields` 与 `indexes` 的数量是否不变
 （本项目的实测结果：字段 10/10、索引 2/2，未变）。

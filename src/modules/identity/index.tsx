@@ -13,7 +13,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 /** 默认用户显示名（Issue #123 口径）：系统内默认用户名 */
 export const DEFAULT_IDENTITY_NAME = '阿蓝'
 /**
- * ⚠️ 工作空间名已迁往服务端 `workspaces` 表的 ws-main 记录（2026-11-18）。
+ * ⚠️ 工作空间名已迁往服务端 `workspaces` 表的 ws-main 记录（2026-12-07）。
  *
  * 名字的唯一真源是 `src/modules/workspace/hooks.ts#useWorkspaceName`；
  * 本文件不再持有 `workspace` 字段 —— 两份真源必然漂移（此前侧栏写死 'Nexus Workspace'、

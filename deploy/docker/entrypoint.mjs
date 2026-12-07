@@ -65,7 +65,7 @@ const PB_IMPORT_COLLECTIONS = process.env.PB_IMPORT_COLLECTIONS === '1'
 const PB_COLLECTIONS = process.env.PB_COLLECTIONS || '/app/pb_setup/collections.json'
 
 /**
- * 一次性「全新起步」令牌（2026-11-18）。
+ * 一次性「全新起步」令牌（2026-12-07）。
  *
  * ## 为什么需要它
  *
@@ -171,7 +171,7 @@ function wipeData(reason) {
 }
 
 /**
- * 一次性自动清库：让「拉新镜像部署 = 全新产品」无需任何手工操作（2026-11-18）。
+ * 一次性自动清库：让「拉新镜像部署 = 全新产品」无需任何手工操作（2026-12-07）。
  *
  * ## 判据
  *
@@ -225,7 +225,7 @@ function resetIfFreshStart() {
 }
 
 /**
- * 受控手动清库：`WORKHUB_RESET=1` 时删掉业务数据，让实例回到「全新空库」（2026-11-18）。
+ * 受控手动清库：`WORKHUB_RESET=1` 时删掉业务数据，让实例回到「全新空库」（2026-12-07）。
  *
  * 手工 `rm -rf ./data` 有三个坑：① 容易漏掉数据目录**之外**的标记文件
  * （`.admin-initialized` 在 `dirname(PB_DATA_DIR)`，与 pb_data 同级）；
@@ -254,7 +254,7 @@ function resetDataIfRequested() {
 }
 
 /**
- * 保证超管凭据一定存在 —— 页面首启引导的硬依赖（2026-11-18）。
+ * 保证超管凭据一定存在 —— 页面首启引导的硬依赖（2026-12-07）。
  *
  * ## 为什么必须有兜底
  *
@@ -345,7 +345,7 @@ async function pbToken() {  const res = await fetch(`http://${PB_HTTP}/api/colle
 /**
  * 确保「应用内登录」的管理员账号存在（2026-10-28）。
  *
- * ## 2026-11-18：默认不再自动建号
+ * ## 2026-12-07：默认不再自动建号
  *
  * 这条路径原本是「首个账号只能由容器建」时代的产物。它与页面首启引导**互相排斥**：
  * `users` 一非空，`/setup/status` 的判据就不成立，引导直接不出现 —— 用户永远没机会

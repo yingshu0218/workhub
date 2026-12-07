@@ -4,7 +4,7 @@ import { DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME } from '@/storage/workspac
 import type { Workspace } from '@/db/types'
 
 /**
- * 订阅当前工作空间名（2026-11-18）。
+ * 订阅当前工作空间名（2026-12-07）。
  *
  * ## 为什么读 Dexie 而不是 storage 适配层
  *

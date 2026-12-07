@@ -1,7 +1,7 @@
 // 仅 PB 宿主 I/O。纯校验来自同一个 TS 核心；所有事实与回执共用 txApp。
 const core = require(__hooks + '/command-core.js')
 /**
- * 首启默认工作空间（2026-11-18）。
+ * 首启默认工作空间（2026-12-07）。
  *
  * ⚠️ 两处必须同值，且都**不在** TS 核心里（command-core.js 由 build-commands.mjs 生成，
  * 改它要重新构建；而本文件是手写宿主层）：
@@ -259,7 +259,7 @@ exports.initialize = e => {
       record.set('email', input.email); record.set('password', input.password); record.set('passwordConfirm', input.password); record.set('verified', true); record.set('username', input.identity)
       app.save(record)
       const state = stateOf(app); state.set('ownerId', record.id); app.save(state); userId = record.id
-      // 首启同时落下默认工作空间（2026-11-18）：名字由用户在引导里起，不再是写死的 'Nexus Workspace'。
+      // 首启同时落下默认工作空间（2026-12-07）：名字由用户在引导里起，不再是写死的 'Nexus Workspace'。
       // 与账号同事务 —— 少任何一半都不算「初始化完成」，也不会留下「有账号没工作空间」的半成品库。
       //
       // ⚠️ 这里刻意**不走** commands.apply：首启时还没有任何登录态，也没有 generation，

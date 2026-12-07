@@ -10,7 +10,7 @@
 export const DEFAULT_WORKSPACE_ID = 'ws-main'
 
 /**
- * 工作空间名的兜底值（2026-11-18）。
+ * 工作空间名的兜底值（2026-12-07）。
  *
  * 名字的唯一真源是服务端 `workspaces` 集合的 `ws-main` 记录（首启时由用户自己起，
  * 见 `scripts/setupRoutes.mjs` 与 `pb_setup/pb_hooks/commands.js#initialize`）。

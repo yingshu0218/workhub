@@ -190,7 +190,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
   // 当前用户身份（Issue #123）：名字/角色唯一事实源，默认「阿蓝」
   const identity = useIdentity()
-  // 工作空间名（2026-11-18）：服务端 workspaces 表的 ws-main 记录，跨设备一致。
+  // 工作空间名（2026-12-07）：服务端 workspaces 表的 ws-main 记录，跨设备一致。
   // 此前这里写死 'Nexus Workspace'，用户改不了也换不了设备 —— 现在读记录。
   const workspaceName = useWorkspaceName()
   // 工作区切换面板（轻量：仅 UI 选中态）

@@ -30,7 +30,7 @@ export const SETUP_STATUS_PATH = '/setup/status'
 export const SETUP_USER_PATH = '/setup/user'
 
 /**
- * 工作空间默认值（2026-11-18）。
+ * 工作空间默认值（2026-12-07）。
  *
  * ⚠️ 与 `src/modules/identity/index.tsx` 的 `DEFAULT_WORKSPACE_NAME` 必须同值：
  * 本文件是 Node 侧 ESM，不能 import TS 源码（serve.mjs 直接跑它），所以只能各存一份，
@@ -46,7 +46,7 @@ const IDENTITY_MIN = 3
 const IDENTITY_MAX = 32
 const PASSWORD_MIN = 8
 /**
- * 工作空间名长度上限（2026-11-18）。
+ * 工作空间名长度上限（2026-12-07）。
  *
  * 为什么需要它：首启时用户自己给工作空间起名，这个名字会写进 `workspaces` 集合的
  * `ws-main` 记录（跨设备同步的唯一真源），侧栏与灵感页副标题都读它。
