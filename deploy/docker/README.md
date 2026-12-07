@@ -101,8 +101,20 @@ sudo sed -i 's|^\( *WORKHUB_RESET:\).*|\1 ${WORKHUB_RESET:-}|; s|^\( *WORKHUB_RE
 sudo docker compose up -d
 ```
 
-清库后**浏览器也要清站点数据**（F12 → Application → Storage → Clear site data）：
-旧的登录态与本地库残留会让页面以为还登录着。
+清库后**不需要**清浏览器站点数据。Web 端是「服务端唯一真源」模式（`isServerFirstWeb()`），
+浏览器里的 IndexedDB 只是**缓存镜像**，不是数据源：
+
+- 库名按会话隔离：`nexus-cache:<server+owner+generation+schema>`（`src/storage/clientSession.ts`）。
+  清库后 PB 重建，`command_state.generation` 由迁移用 `$security.randomString(32)` **重新随机生成**，
+  会话 key 随之改变 → `selectCacheDatabase` 换到一个**全新空库**，旧缓存根本不会被读到。
+- 写入一律先提交服务端（`src/storage/serverFirst.ts`），本地旧数据**不会**被推回去。
+- 就算读到了旧库，快照完成后也会整表清空：`for (const table of SYNC_TABLES) await target.table(table).clear()`
+  （`src/storage/clientMirror.ts`）。
+- 引导判据走服务端 `/setup/status`（`users` 计数），与浏览器里有没有旧 token 无关；
+  旧 token 只会 `refreshToken` 失败然后落到引导。
+
+所以清库重启后直接打开网页就是「初始化工作台」，无需任何浏览器侧操作。
+（只有 Tauri 手机/桌面端的本地优先模式才需要考虑设备上的数据。）
 
 业务数据全部清零；已接入的 Agent 配对记录也在库里，需要在设置页重新生成配对码
 （`WORKHUB_RELAY_TOKEN` 本身在数据目录外，不受影响）。
