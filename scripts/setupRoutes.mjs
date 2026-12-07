@@ -29,11 +29,31 @@ import { Buffer } from 'node:buffer'
 export const SETUP_STATUS_PATH = '/setup/status'
 export const SETUP_USER_PATH = '/setup/user'
 
+/**
+ * 工作空间默认值（2026-11-18）。
+ *
+ * ⚠️ 与 `src/modules/identity/index.tsx` 的 `DEFAULT_WORKSPACE_NAME` 必须同值：
+ * 本文件是 Node 侧 ESM，不能 import TS 源码（serve.mjs 直接跑它），所以只能各存一份，
+ * 由 `scripts/__tests__/setupRoutes.test.mjs` 的漂移断言盯住。
+ */
+export const DEFAULT_WORKSPACE_NAME = '个人空间'
+/** 与 `src/storage/workspace.ts` 的 `DEFAULT_WORKSPACE_ID` 同值（同样由测试盯住） */
+export const DEFAULT_WORKSPACE_ID = 'ws-main'
+
 /** PB users 集合 username 字段的默认约束（见 PB 0.23+ 内置 auth 集合定义） */
 const IDENTITY_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
 const IDENTITY_MIN = 3
 const IDENTITY_MAX = 32
 const PASSWORD_MIN = 8
+/**
+ * 工作空间名长度上限（2026-11-18）。
+ *
+ * 为什么需要它：首启时用户自己给工作空间起名，这个名字会写进 `workspaces` 集合的
+ * `ws-main` 记录（跨设备同步的唯一真源），侧栏与灵感页副标题都读它。
+ * 上限取 40：侧栏副标题是 `truncate` 单行，再长也只会被截掉，但服务端不设限会让
+ * 超长串一路写进 PB 文本列，事后改名时还得再校验一遍。
+ */
+const WORKSPACE_NAME_MAX = 40
 /** 请求体上限：初始化表单只该有几百字节，超大 body 直接拒（不读进内存） */
 const MAX_BODY_BYTES = 4 * 1024
 /** 状态查询的超时：PB 挂了不能让首屏「正在检查登录状态…」无限转 */
@@ -47,11 +67,15 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * 为什么不用邮箱当唯一 identity：`users.username` 是 PB 内置字段，但它的默认 pattern
  * 不接受 `@`；把带 `@` 的串写进 username 会被 PB 以「格式非法」拒掉，而用户看到的只是
  * 「创建失败」。所以这里先挡住，并明说允许哪些字符。
+ *
+ * `workspaceName` 允许省略：老前端不带这个字段时不能把首启卡死，回落成默认名即可
+ * （判据与客户端 `src/modules/identity` 的 `DEFAULT_WORKSPACE_NAME` 同口径）。
  */
 export function parseSetupInput(body) {
   const identity = String(body?.identity ?? '').trim()
   const password = String(body?.password ?? '')
   const email = String(body?.email ?? '').trim()
+  const workspaceName = String(body?.workspaceName ?? '').trim()
 
   if (!identity) return { error: '请填写用户名' }
   if (identity.length < IDENTITY_MIN || identity.length > IDENTITY_MAX) {
@@ -62,12 +86,21 @@ export function parseSetupInput(body) {
   }
   if (password.length < PASSWORD_MIN) return { error: `密码至少 ${PASSWORD_MIN} 位` }
   if (email && !EMAIL_PATTERN.test(email)) return { error: '邮箱格式不正确' }
+  // 只在「传了但非法」时拒：空串与缺省都按默认名走，不给老前端制造回归
+  if (workspaceName.length > WORKSPACE_NAME_MAX) {
+    return { error: `工作空间名称最多 ${WORKSPACE_NAME_MAX} 位` }
+  }
 
   // 没给邮箱时按容器既有约定合成一个占位邮箱：PB 的 auth 集合要求 email 必填，
   // 而登录 identity 走 username，占位邮箱只是为了让记录能落库。
   // ⚠️ 占位邮箱必须与登录端（`AuthGate.toIdentity`）用同一套小写规则：PB 0.40 不归一化
   // 邮箱大小写，否则「注册 Alice、登录 alice」会直接认证失败。username 保留用户输入（展示用）。
-  return { identity, password, email: email || `${identity.toLowerCase()}@workhub.local` }
+  return {
+    identity,
+    password,
+    email: email || `${identity.toLowerCase()}@workhub.local`,
+    workspaceName: workspaceName || DEFAULT_WORKSPACE_NAME,
+  }
 }
 
 /** 把 PB 的 400 摊平成一句人话（保留原始 message，不吞原因） */

@@ -16,6 +16,7 @@ import { queryPersonal } from '@/domain/personal'
 import AgentAccessPanel from './AgentAccessPanel'
 import PreferencesPanel, { TypographyPreferences } from './PreferencesPanel'
 import { AboutTab } from './AboutTab'
+import { WorkspacePanel } from './WorkspacePanel'
 import { Icon } from '@/design-system/Icon'
 const TABS = [
   ['account', '账号与服务器', 'manage_accounts'],
@@ -31,6 +32,8 @@ function Account() {
     [busy, setBusy] = useState(false),
     sync = useSyncStore()
   return (
+    <div className="space-y-4">
+    <WorkspacePanel />
     <Card className="space-y-5 p-6">
       <h2 className="flex items-center gap-2 text-[1.0714rem] font-semibold">
         <Icon name="manage_accounts" className="text-primary" />
@@ -96,6 +99,7 @@ function Account() {
         退出登录，保留本账号草稿
       </Button>
     </Card>
+    </div>
   )
 }
 function Data() {

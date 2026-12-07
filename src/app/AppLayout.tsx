@@ -11,7 +11,8 @@ import MobileTabBar from './MobileTabBar'
 import { NavIndicator, useNavIndicator } from './navIndicator'
 import { ToastProvider } from '@/design-system/Toast'
 import { usePresence } from '@/shared/usePresence'
-import { DEFAULT_WORKSPACE_SUB, useIdentity } from '@/modules/identity'
+import { useIdentity } from '@/modules/identity'
+import { useWorkspaceName } from '@/modules/workspace/hooks'
 import {
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
@@ -187,8 +188,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const mainNav = useNavIndicator(pathname)
   const settingsNav = useNavIndicator(pathname)
 
-  // 当前用户身份（Issue #123）：名字/工作区名唯一事实源，默认「阿蓝」
+  // 当前用户身份（Issue #123）：名字/角色唯一事实源，默认「阿蓝」
   const identity = useIdentity()
+  // 工作空间名（2026-11-18）：服务端 workspaces 表的 ws-main 记录，跨设备一致。
+  // 此前这里写死 'Nexus Workspace'，用户改不了也换不了设备 —— 现在读记录。
+  const workspaceName = useWorkspaceName()
   // 工作区切换面板（轻量：仅 UI 选中态）
   const [activeWs, setActiveWs] = useState(WORKSPACES[0].id)
   const [wsOpen, setWsOpen] = useState(false)
@@ -246,7 +250,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 </div>
                 <div className="min-w-0">
                   <div className="truncate text-[1.0714rem] font-bold leading-tight">寻鸽工作台</div>
-                  <div className="truncate text-[0.7857rem] text-outline">Nexus Workspace</div>
+                  <div className="truncate text-[0.7857rem] text-outline">{workspaceName}</div>
                 </div>
               </div>
             )}
@@ -356,9 +360,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   <>
                     <div className="flex-1 text-left">
                       <div className="text-[0.9286rem] font-medium leading-tight">{identity.name}</div>
-                      <div className="text-[0.7857rem] text-outline">
-                        {WORKSPACES.find((w) => w.id === activeWs)?.sub ?? DEFAULT_WORKSPACE_SUB}
-                      </div>
+                      <div className="text-[0.7857rem] text-outline">{workspaceName}</div>
                     </div>
                     {CAN_SWITCH_WORKSPACE && (
                       <Icon
@@ -399,7 +401,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                     />
                     <span className="flex-1">
                       <span className="block text-[0.8929rem] font-medium leading-tight">
-                        {w.id === 'ws-main' ? identity.workspace : '个人空间'}
+                        {w.id === 'ws-main' ? workspaceName : w.sub}
                       </span>
                       <span className="block text-[0.75rem] text-outline">{w.sub}</span>
                     </span>

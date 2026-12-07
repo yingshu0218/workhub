@@ -2,9 +2,12 @@ import { NavLink } from 'react-router-dom'
 import { Avatar, Card, PageHeader } from '@/design-system/ui'
 import { Icon } from '@/design-system/Icon'
 import { useIdentity } from './index'
+import { useWorkspaceName } from '@/modules/workspace/hooks'
 
 export default function ProfilePage() {
   const identity = useIdentity()
+  // 工作空间名读服务端记录（与侧栏同源），不再取本机 identity 档案
+  const workspaceName = useWorkspaceName()
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-4">
@@ -14,7 +17,7 @@ export default function ProfilePage() {
         <div className="min-w-0">
           <div className="break-words text-[1.2857rem] font-bold">{identity.name}</div>
           <div className="text-[0.9286rem] text-on-surface-variant">
-            {identity.workspace} · {identity.role}
+            {workspaceName} · {identity.role}
           </div>
         </div>
       </Card>

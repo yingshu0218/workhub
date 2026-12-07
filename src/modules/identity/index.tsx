@@ -12,24 +12,26 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 
 /** 默认用户显示名（Issue #123 口径）：系统内默认用户名 */
 export const DEFAULT_IDENTITY_NAME = '阿蓝'
-/** 默认工作区（AppLayout WORKSPACES 与个人主页共用同一份） */
-export const DEFAULT_WORKSPACE_NAME = '个人空间'
-export const DEFAULT_WORKSPACE_ROLE = 'Personal'
-/** 工作区副标题的默认展示串 */
-export const DEFAULT_WORKSPACE_SUB = '个人空间'
+/**
+ * ⚠️ 工作空间名已迁往服务端 `workspaces` 表的 ws-main 记录（2026-11-18）。
+ *
+ * 名字的唯一真源是 `src/modules/workspace/hooks.ts#useWorkspaceName`；
+ * 本文件不再持有 `workspace` 字段 —— 两份真源必然漂移（此前侧栏写死 'Nexus Workspace'、
+ * 这里存 '个人空间'、种子又写 '青枫工作室'，三处互不一致且用户改不动）。
+ * 保留 `DEFAULT_WORKSPACE_NAME` 的 re-export 只是为了让既有引用不至于断裂。
+ */
+export { DEFAULT_WORKSPACE_NAME, DEFAULT_WORKSPACE_ROLE } from '@/storage/workspace'
+import { DEFAULT_WORKSPACE_ROLE } from '@/storage/workspace'
 
 export interface Identity {
   /** 用户显示名 —— 画布「我」节点、侧栏、首页问候、个人主页统一取这里 */
   name: string
-  /** 所属工作区名 */
-  workspace: string
   /** 在工作区中的角色 */
   role: string
 }
 
 export const DEFAULT_IDENTITY: Identity = {
   name: DEFAULT_IDENTITY_NAME,
-  workspace: DEFAULT_WORKSPACE_NAME,
   role: DEFAULT_WORKSPACE_ROLE,
 }
 
@@ -41,7 +43,6 @@ function normalize(raw: unknown): Identity {
     typeof v === 'string' && v.trim() ? v.trim() : fallback
   return {
     name: pick(src.name, DEFAULT_IDENTITY.name),
-    workspace: pick(src.workspace, DEFAULT_IDENTITY.workspace),
     role: pick(src.role, DEFAULT_IDENTITY.role),
   }
 }
@@ -82,7 +83,7 @@ export function setIdentity(patch: Partial<Identity>): Identity {
   return current
 }
 
-/** 恢复默认身份（阿蓝 / 青枫工作室） */
+/** 恢复默认身份（阿蓝 / Personal） */
 export function resetIdentity(): Identity {
   current = { ...DEFAULT_IDENTITY }
   try {

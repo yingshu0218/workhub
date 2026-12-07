@@ -10,6 +10,7 @@ import { todoFocusPath } from '@/modules/todo/domain'
 import buildCandidates from './engine'
 import type { CandidateKind, InspirationCandidate } from './engine'
 import { staggerStyle } from '@/shared/stagger'
+import { useWorkspaceName } from '@/modules/workspace/hooks'
 
 /**
  * 灵感闪现全屏决策态（对齐原型 02-inspiration-flash · 全屏决策态（样式走设计 token，自动跟随深浅模式与主题包），不套 AppLayout）
@@ -100,6 +101,8 @@ function MatchRing({ pct }: { pct: number }) {
 
 export default function InspirationPage() {
   const navigate = useNavigate()
+  // 工作空间名与侧栏同源（服务端 workspaces 表），不再写死 'Nexus Workspace'
+  const workspaceName = useWorkspaceName()
   const todos = useCollection<Todo>('todos')
   const transactions = useCollection<Transaction>('transactions')
   const customers = useCollection<Customer>('customers')
@@ -268,7 +271,7 @@ export default function InspirationPage() {
           <div>
             <div className="text-[0.9643rem] font-bold leading-tight">寻鸽工作台</div>
             <div className="text-[0.7143rem] uppercase tracking-widest text-outline">
-              Nexus Workspace
+              {workspaceName}
             </div>
           </div>
         </div>

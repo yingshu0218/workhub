@@ -15,6 +15,7 @@ import {
   getAuthToken as readAuthToken,
 } from '@/shared/authToken'
 import { toLoginIdentity } from '@/shared/authIdentity'
+import { DEFAULT_WORKSPACE_NAME, WORKSPACE_NAME_MAX } from '@/storage/workspace'
 
 /** 供后续步骤（同步身份、relay 自动配对）复用 */
 // 登录标识归一化收口到 shared/authIdentity（同步登录也要同一套规则，见该文件注释）
@@ -153,6 +154,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [setupIdentity, setSetupIdentity] = useState('')
   const [setupPw, setSetupPw] = useState('')
   const [setupConfirm, setSetupConfirm] = useState('')
+  const [setupWorkspace, setSetupWorkspace] = useState(DEFAULT_WORKSPACE_NAME)
   const [setupError, setSetupError] = useState('')
   const [setupBusy, setSetupBusy] = useState(false)
 
@@ -435,6 +437,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
         setSetupError('两次输入的密码不一致')
         return
       }
+      const workspaceName = setupWorkspace.trim()
+      if (!workspaceName) {
+        setSetupError('请填写工作空间名称')
+        return
+      }
+      if (workspaceName.length > WORKSPACE_NAME_MAX) {
+        setSetupError(`工作空间名称最多 ${WORKSPACE_NAME_MAX} 位`)
+        return
+      }
       setSetupBusy(true)
       try {
         const res = await endpointFetch('/setup/user', {
@@ -442,7 +453,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
           headers: { 'content-type': 'application/json' },
           // ⚠️ 这里必须传**原始用户名**：后端 parseSetupInput 会校验「不能含 @」并自行拼
           // `<用户名>@workhub.local` 作为 PB 的 email。传 toIdentity(user) 会被判非法。
-          body: JSON.stringify({ identity: user, password: setupPw }),
+          // workspaceName 随建号一起下发：服务端在同一事务里落 workspaces 表的 ws-main 记录。
+          body: JSON.stringify({ identity: user, password: setupPw, workspaceName }),
         })
         const body = (await res.json().catch(() => ({}))) as { error?: string; ok?: boolean }
         if (!res.ok) {
@@ -479,7 +491,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         setSetupBusy(false)
       }
     },
-    [openSession, setupBusy, setupConfirm, setupIdentity, setupPw],
+    [openSession, setupBusy, setupConfirm, setupIdentity, setupPw, setupWorkspace],
   )
 
   const box = 'w-full max-w-sm rounded-xl border border-outline-variant bg-surface-container-lowest p-6'
@@ -505,7 +517,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <Card className="w-full max-w-sm p-6">
           <form onSubmit={submitSetup}>
             <h1 className="text-[1.1429rem] font-semibold text-on-surface">初始化工作台</h1>
-            <p className="mt-1 text-[0.8214rem] text-on-surface-variant">这是第一次启动，请设置你的账号</p>
+            <p className="mt-1 text-[0.8214rem] text-on-surface-variant">
+              这是第一次启动，请设置你的账号与工作空间
+            </p>
 
             <label className={label}>
               用户名
@@ -538,6 +552,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 autoComplete="new-password"
               />
             </label>
+            {/* 工作空间名随建号一起落服务端 workspaces 表（跨设备一致），之后可在设置页随时改 */}
+            <label className={label}>
+              工作空间名称
+              <input
+                className={input}
+                value={setupWorkspace}
+                onChange={(e) => setSetupWorkspace(e.target.value)}
+                autoComplete="organization"
+                maxLength={WORKSPACE_NAME_MAX}
+                placeholder={DEFAULT_WORKSPACE_NAME}
+              />
+            </label>
 
             {setupError && (
               <p role="alert" className="mt-3 text-[0.8214rem] text-error">
@@ -547,7 +573,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
             {/* 必须显式 type="submit"：Button 刻意不设默认 type（缺省值虽是 submit，
                 但依赖默认值会让「点了没反应」这类故障极难排查）。 */}
-            <Button type="submit" className="mt-4 w-full justify-center" disabled={setupBusy || !setupIdentity.trim() || !setupPw || !setupConfirm}>
+            <Button type="submit" className="mt-4 w-full justify-center" disabled={setupBusy || !setupIdentity.trim() || !setupPw || !setupConfirm || !setupWorkspace.trim()}>
               {setupBusy ? '创建中…' : '创建并进入'}
             </Button>
           </form>

@@ -107,7 +107,7 @@ describe('AuthGate', () => {
       </AuthGate>,
     )
     await waitFor(() => expect(screen.getByText('初始化工作台')).toBeTruthy())
-    expect(screen.getByText('这是第一次启动，请设置你的账号')).toBeTruthy()
+    expect(screen.getByText('这是第一次启动，请设置你的账号与工作空间')).toBeTruthy()
     expect(screen.queryByText(/请使用管理员账号登录/)).toBeNull()
     expect(screen.queryByText('业务页面')).toBeNull()
   })
@@ -155,7 +155,13 @@ describe('AuthGate', () => {
     // ⚠️ /setup/user 必须收到**原始用户名**：后端会校验「不能含 @」再自己拼占位邮箱。
     // 这条断言不能省 —— 曾经误传 toIdentity(user) 时，下面的登录断言照样是全绿的。
     const setupCall = fetchFn.mock.calls.find(([url]) => String(url).includes('/setup/user'))
-    expect(JSON.parse(String(setupCall?.[1]?.body))).toEqual({ identity: 'Alice', password: 'password1' })
+    expect(JSON.parse(String(setupCall?.[1]?.body))).toEqual({
+      identity: 'Alice',
+      password: 'password1',
+      // 工作空间名必须随建号一起下发：服务端在同一事务里落 workspaces 表的 ws-main 记录。
+      // 漏传不会报错，只会静默回落默认名 —— 所以这里要精确断言。
+      workspaceName: '个人空间',
+    })
     const loginCall = fetchFn.mock.calls.find(([url]) => String(url).includes('auth-with-password'))
     // 用户名在登录时被映射成 <用户名>@workhub.local：PB 的 auth 标识仍是 email，
     // 用户侧无感（只填 gundam23 这类用户名即可）。占位邮箱统一小写，
@@ -164,5 +170,50 @@ describe('AuthGate', () => {
       identity: 'alice@workhub.local',
       password: 'password1',
     })
+  })
+
+  it('首启：工作空间名可自定义，并随建号一起提交', async () => {
+    const fetchFn = stubFetch({
+      '/setup/status': { status: 200, body: { needsSetup: true } },
+      '/setup/user': { status: 200, body: { ok: true } },
+      '/api/collections/users/auth-with-password': { status: 200, body: { token: 'fresh-token', record: { id: 'u1' } } },
+    })
+    render(
+      <AuthGate>
+        <div>业务页面</div>
+      </AuthGate>,
+    )
+    await waitFor(() => expect(screen.getByText('初始化工作台')).toBeTruthy())
+
+    await userEvent.type(screen.getByLabelText('用户名'), 'alice')
+    await userEvent.type(screen.getByLabelText('密码（至少 8 位）'), 'password1')
+    await userEvent.type(screen.getByLabelText('确认密码'), 'password1')
+    // 默认值预填了「个人空间」，先清空再填自定义名
+    const workspace = screen.getByLabelText('工作空间名称')
+    await userEvent.clear(workspace)
+    await userEvent.type(workspace, '青枫工作室')
+    await userEvent.click(screen.getByRole('button', { name: '创建并进入' }))
+
+    await waitFor(() => expect(screen.getByText('业务页面')).toBeTruthy())
+    const setupCall = fetchFn.mock.calls.find(([url]) => String(url).includes('/setup/user'))
+    expect(JSON.parse(String(setupCall?.[1]?.body))).toMatchObject({ workspaceName: '青枫工作室' })
+  })
+
+  it('首启：工作空间名清空后按钮禁用（不允许把名字建成空串）', async () => {
+    const fetchFn = stubFetch({ '/setup/status': { status: 200, body: { needsSetup: true } } })
+    render(
+      <AuthGate>
+        <div>业务页面</div>
+      </AuthGate>,
+    )
+    await waitFor(() => expect(screen.getByText('初始化工作台')).toBeTruthy())
+
+    await userEvent.type(screen.getByLabelText('用户名'), 'alice')
+    await userEvent.type(screen.getByLabelText('密码（至少 8 位）'), 'password1')
+    await userEvent.type(screen.getByLabelText('确认密码'), 'password1')
+    await userEvent.clear(screen.getByLabelText('工作空间名称'))
+
+    expect((screen.getByRole('button', { name: '创建并进入' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(fetchFn.mock.calls.some(([url]) => String(url).includes('/setup/user'))).toBe(false)
   })
 })

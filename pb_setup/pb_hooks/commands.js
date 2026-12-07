@@ -1,5 +1,16 @@
 // 仅 PB 宿主 I/O。纯校验来自同一个 TS 核心；所有事实与回执共用 txApp。
 const core = require(__hooks + '/command-core.js')
+/**
+ * 首启默认工作空间（2026-11-18）。
+ *
+ * ⚠️ 两处必须同值，且都**不在** TS 核心里（command-core.js 由 build-commands.mjs 生成，
+ * 改它要重新构建；而本文件是手写宿主层）：
+ *   - `src/storage/workspace.ts` 的 `DEFAULT_WORKSPACE_ID`
+ *   - `src/modules/identity/index.tsx` 的 `DEFAULT_WORKSPACE_NAME`
+ * 由 `scripts/__tests__/setupRoutes.test.mjs` 的漂移断言盯住，改一处忘另一处会转红。
+ */
+const DEFAULT_WORKSPACE_ID = 'ws-main'
+const DEFAULT_WORKSPACE_NAME = '个人空间'
 function col(table) { return table === 'moduleConfigs' ? 'module_configs' : table }
 function find(app, table, id) {
   const rows = app.findRecordsByFilter(col(table), 'localId = {:id}', '', 1, 0, { id })
@@ -248,6 +259,27 @@ exports.initialize = e => {
       record.set('email', input.email); record.set('password', input.password); record.set('passwordConfirm', input.password); record.set('verified', true); record.set('username', input.identity)
       app.save(record)
       const state = stateOf(app); state.set('ownerId', record.id); app.save(state); userId = record.id
+      // 首启同时落下默认工作空间（2026-11-18）：名字由用户在引导里起，不再是写死的 'Nexus Workspace'。
+      // 与账号同事务 —— 少任何一半都不算「初始化完成」，也不会留下「有账号没工作空间」的半成品库。
+      //
+      // ⚠️ 这里刻意**不走** commands.apply：首启时还没有任何登录态，也没有 generation，
+      // 走命令通道会先撞上 owner() 的身份校验。直接落库即可 —— 客户端首轮是 snapshot 拉取
+      // （client-sync.js 的 snapshot 分支按 BUSINESS_TABLES 全表扫），不依赖 operation_effects，
+      // 所以这条记录一定会被拉到。
+      const workspaceName = String(input.workspaceName || '').trim() || DEFAULT_WORKSPACE_NAME
+      const now = Date.now()
+      // 已存在同 localId 时改写而非新建：老库升级后重跑初始化不该造出第二个工作空间。
+      const existing = app.findRecordsByFilter('workspaces', 'localId = {:id}', '', 1, 0, { id: DEFAULT_WORKSPACE_ID })[0]
+      const workspace = existing || new Record(app.findCollectionByNameOrId('workspaces'))
+      // id 与 apply() 的新建分支同规则（sha256(localId) 前 15 位），避免日后命令通道改写时主键对不上
+      if (!existing) workspace.set('id', $security.sha256(DEFAULT_WORKSPACE_ID).slice(0, 15))
+      workspace.set('localId', DEFAULT_WORKSPACE_ID)
+      workspace.set('name', workspaceName)
+      workspace.set('role', 'Personal')
+      workspace.set('createdAt', now); workspace.set('updatedAt', now)
+      workspace.set('deleted', 0); workspace.set('rev', existing ? Number(existing.getInt('rev') || 0) + 1 : 1)
+      workspace.set('tombstonePushed', 0)
+      app.save(workspace)
     })
     return e.json(200, { ok: true, userId })
   } catch (err) { return error(e, err) }

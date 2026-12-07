@@ -79,6 +79,7 @@ describe('setupRoutes.parseSetupInput', () => {
       identity: 'alice',
       password: 'password1',
       email: 'alice@workhub.local',
+      workspaceName: '个人空间',
     })
   })
 
@@ -89,7 +90,32 @@ describe('setupRoutes.parseSetupInput', () => {
       identity: 'Alice',
       password: 'password1',
       email: 'alice@workhub.local',
+      workspaceName: '个人空间',
     })
+  })
+
+  it('工作空间名：用户填的照收，去首尾空白', () => {
+    expect(parseSetupInput({ identity: 'alice', password: 'password1', workspaceName: '  青枫工作室  ' })).toMatchObject({
+      workspaceName: '青枫工作室',
+    })
+  })
+
+  it('工作空间名超长：400，不触达 PB（超长串会一路写进文本列，事后改名还要再校验）', () => {
+    expect(parseSetupInput({ identity: 'alice', password: 'password1', workspaceName: 'a'.repeat(41) }).error).toMatch(/最多 40 位/)
+    expect(parseSetupInput({ identity: 'alice', password: 'password1', workspaceName: 'a'.repeat(40) }).error).toBeUndefined()
+  })
+
+  it('工作空间名缺省/纯空白：回落默认名，不阻断首启（老前端不带该字段）', () => {
+    expect(parseSetupInput({ identity: 'alice', password: 'password1' }).workspaceName).toBe('个人空间')
+    expect(parseSetupInput({ identity: 'alice', password: 'password1', workspaceName: '   ' }).workspaceName).toBe('个人空间')
+  })
+
+  it('默认工作空间常量与客户端同值（Node 侧 ESM 不能 import TS，只能靠这条断言盯住漂移）', async () => {
+    const { DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME } = await import('../setupRoutes.mjs')
+    const { DEFAULT_WORKSPACE_ID: clientId } = await import('@/storage/workspace')
+    const { DEFAULT_WORKSPACE_NAME: clientName } = await import('@/modules/identity')
+    expect(DEFAULT_WORKSPACE_ID).toBe(clientId)
+    expect(DEFAULT_WORKSPACE_NAME).toBe(clientName)
   })
 })
 
@@ -104,9 +130,21 @@ describe('setupRoutes.createUser', () => {
       identity: 'alice',
       email: 'alice@workhub.local',
       password: 'password1',
+      workspaceName: '个人空间',
     })
     // 登录标识始终只有 email：任何请求都不许再写 passwordAuth（0.40 加 username 必被拒）
     expect(calls.some((c) => c.body?.passwordAuth)).toBe(false)
+  })
+
+  it('工作空间名随建号一起下发给 initialize（服务端同事务落 ws-main，不走第二次请求）', async () => {
+    const { service, calls } = stubPb()
+    await service.createUser({ identity: 'alice', password: 'password1', workspaceName: '青枫工作室' })
+
+    const created = calls.find((c) => c.method === 'POST' && c.url.endsWith('/api/workhub/initialize'))
+    expect(created?.body?.workspaceName).toBe('青枫工作室')
+    // 刻意只发一次 initialize：工作空间必须与账号同事务创建，分两次会留下「有账号没工作空间」的半成品库
+    expect(calls.filter((c) => c.url.endsWith('/api/workhub/initialize'))).toHaveLength(1)
+    expect(calls.some((c) => c.url.includes('/api/collections/workspaces'))).toBe(false)
   })
 
   it('初始化交给 PB 事务，不在 Node 里先计数再创建或改 schema', async () => {

@@ -25,7 +25,8 @@ export function ShortcutsTab({
   const shortcuts = listShortcuts()
   return (
         <div className="anim-enter space-y-4">
-          {/* 用户身份（Issue #123）：画布「我」节点、侧栏、首页问候、个人主页统一读这里 */}
+          {/* 用户身份（Issue #123）：画布「我」节点、侧栏、首页问候、个人主页统一读这里。
+              工作空间名已迁到「账号与服务器」页（写服务端 workspaces 表，跨设备一致），这里不再有第二份。 */}
           <Section
             icon="badge"
             title="用户身份"
@@ -48,21 +49,6 @@ export function ShortcutsTab({
                   }}
                 />
               </label>
-              <label className="block">
-                <div className="mb-1.5 text-[0.8571rem] font-medium text-on-surface-variant">
-                  工作区名
-                </div>
-                <input
-                  className={inputCls}
-                  value={identity.workspace}
-                  placeholder={DEFAULT_IDENTITY.workspace}
-                  onChange={(e) => setIdentity({ workspace: e.target.value })}
-                  onBlur={(e) => {
-                    if (!e.target.value.trim())
-                      setIdentity({ workspace: DEFAULT_IDENTITY.workspace })
-                  }}
-                />
-              </label>
             </div>
             <div className="mt-3 flex items-center gap-3">
               <Button
@@ -76,7 +62,7 @@ export function ShortcutsTab({
                 全部重置
               </Button>
               <span className="text-[0.7857rem] text-outline">
-                默认身份：{DEFAULT_IDENTITY.name} · {DEFAULT_IDENTITY.workspace}
+                默认身份：{DEFAULT_IDENTITY.name} · {DEFAULT_IDENTITY.role}
               </span>
             </div>
           </Section>
