@@ -438,6 +438,11 @@ h4,
   box-shadow: 3px 3px 0 0 var(--color-on-surface);
 }
 
+/* 指示器跟随皮肤形态：pixel 直角（圆角竖条与直角导航项不搭） */
+:root[data-skin='pixel'] .app-nav-indicator {
+  border-radius: 0;
+}
+
 /* ---- cyber：激活态左侧霓虹标 + 等宽大写，侧栏右 border 转主色（参考图 3） ---- */
 :root[data-skin='cyber'] .app-sidebar {
   border-right-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
@@ -455,15 +460,16 @@ h4,
   box-shadow: var(--skin-shadow-card);
 }
 
+/* ⚠️ cyber 的霓虹标原本画在 `.app-nav-link.is-active::before` 上 —— 与滑动指示器
+   **同形同位**（左侧 3px 竖条）。两者并存会在激活项左侧出现两个霓虹标。
+   故把霓虹观感整体移交给 `.app-nav-indicator`：静态标退场（content: none），
+   滑动标接管发光。皮肤只管形态/发光，颜色仍走 --color-primary 通道
+   （与本段其余规则同一原则）。 */
 :root[data-skin='cyber'] .app-nav-link.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 20%;
-  bottom: 20%;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--color-primary);
+  content: none;
+}
+
+:root[data-skin='cyber'] .app-nav-indicator {
   box-shadow: 0 0 8px 1px var(--color-primary);
 }
 
@@ -485,6 +491,12 @@ h4,
   border-radius: 9999px;
   border: var(--skin-border-width) solid var(--skin-border-color);
   box-shadow: var(--skin-shadow-btn);
+}
+
+/* cartoon 的胶囊导航项：指示器加粗并做成贴纸感硬投影，与激活态同一手法 */
+:root[data-skin='cartoon'] .app-nav-indicator {
+  width: 4px;
+  border-radius: 9999px;
 }
 
 /* ---- glass：导航项半透明玻璃 + 大圆角胶囊（参考图 2）；

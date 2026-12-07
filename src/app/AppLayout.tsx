@@ -8,6 +8,7 @@ import { isServerFirstWeb } from '@/platform/env'
 import { registerShortcut } from '@/shared/shortcuts'
 import CommandPalette from './CommandPalette'
 import MobileTabBar from './MobileTabBar'
+import { NavIndicator, useNavIndicator } from './navIndicator'
 import { ToastProvider } from '@/design-system/Toast'
 import { usePresence } from '@/shared/usePresence'
 import { DEFAULT_WORKSPACE_SUB, useIdentity } from '@/modules/identity'
@@ -181,6 +182,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const iconOnly = collapsed && !railOpen
   const navAlignment = iconOnly ? 'justify-center px-0' : 'gap-3 px-3'
 
+  // 滑动位置指示器：主导航区与设置区各一个实例 —— 两区之间隔着分割线，
+  // 共用一个会让竖条横穿分割线去追另一个区的激活项。
+  const mainNav = useNavIndicator(pathname)
+  const settingsNav = useNavIndicator(pathname)
+
   // 当前用户身份（Issue #123）：名字/工作区名唯一事实源，默认「阿蓝」
   const identity = useIdentity()
   // 工作区切换面板（轻量：仅 UI 选中态）
@@ -260,7 +266,12 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          <nav aria-label="工作区" className={`min-h-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto px-2 ${iconOnly ? '[scrollbar-width:none]' : ''}`}>
+          <nav
+            ref={mainNav.containerRef}
+            aria-label="工作区"
+            className={`relative min-h-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto px-2 ${iconOnly ? '[scrollbar-width:none]' : ''}`}
+          >
+            <NavIndicator offset={mainNav.offset} ready={mainNav.ready} />
             {NAV_ITEMS.map((item) => {
               /* 特设高亮：工作台（置顶）+ 灵感闪现（置底）与中部常规项做视觉区分，
                  保持设计 token 驱动，随深浅模式 / 主题包 / 皮肤自动适配 */
@@ -309,7 +320,12 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           </nav>
 
           <div className="shrink-0 border-t border-outline-variant/40 px-2 py-3">
-            <nav aria-label="设置与日志" className="mb-2 space-y-0.5">
+            <nav
+              ref={settingsNav.containerRef}
+              aria-label="设置与日志"
+              className="relative mb-2 space-y-0.5"
+            >
+              <NavIndicator offset={settingsNav.offset} ready={settingsNav.ready} />
               {SETTINGS_ITEMS.map(({to, icon, label}) => (
                 <NavLink
                   key={to}

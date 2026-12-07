@@ -770,6 +770,48 @@ body {
   transform: scale(var(--motion-press));
 }
 
+/* ---- 侧栏导航的滑动位置指示器（左侧竖条）----
+   只回答「当前在哪个菜单」，**不参与底色与形态** —— 底色仍由三套激活态
+   （工作台实心 / 灵感闪现渐变 / 其余 primary-fixed）与四套皮肤各自负责。
+   因此与它们全部正交，不会出现「底色上又盖一层底色」。
+
+   ⚠️ 刻意**只动 transform 与 opacity**：竖条高度固定 20px 并在激活项内垂直居中，
+   不跟随菜单项高度（灵感闪现带 border，比常规项高 2px）。跟高度走就得过渡
+   `height` —— 那是一条布局属性动画，与 DESIGN.md 的纪律冲突。
+
+   ⚠️ `left: 0` / `top: 0` 必须显式写死：指示器是 nav 的**首个子元素**，
+   absolute 元素不写 left 时会退到 static position —— 而那个位置**已经含了 nav 自己的
+   `px-2`**。此时再叠加实测的 `offsetLeft`（同样含这份内边距）就会**双重缩进**，
+   实测偏出 7px（= 0.5rem）。位移完全交给 transform，定位基准必须是 padding box 零点。
+
+   ⚠️ 首帧 `data-ready="false"` 必须 `transition: none`：否则冷启动时竖条会从
+   侧栏顶部一路滑下来，那是加载噪音而非状态表达。
+
+   `pointer-events: none` + `aria-hidden`（在组件里）：它纯视觉，不拦截点击、不进无障碍树。 */
+.app-nav-indicator {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--color-primary);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    transform calc(var(--motion-duration-slow) * var(--motion-duration-scale))
+      var(--ease-emphasized),
+    opacity calc(var(--motion-duration-fast) * var(--motion-duration-scale)) var(--ease-standard);
+}
+
+.app-nav-indicator[data-visible='true'] {
+  opacity: 1;
+}
+
+.app-nav-indicator[data-ready='false'] {
+  transition: none;
+}
+
 /* 移动端底部导航的胶囊 Tab / FAB：同构规则 */
 .app-tab-pill {
   transition:
@@ -853,6 +895,11 @@ body {
   transition: none;
 }
 
+/* 同理：导航指示器也走 transition，降级下必须直接落位、不得滑动。 */
+:root[data-motion='off'] .app-nav-indicator {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-duration-scale: 0;
@@ -890,6 +937,10 @@ body {
   }
 
   .anim-fill {
+    transition: none;
+  }
+
+  .app-nav-indicator {
     transition: none;
   }
 }
