@@ -28,7 +28,7 @@ import {
   isTodoOpen,
   isTodoDone,
   isTodoVoided,
-  isDueToday,
+  isTodoDueToday,
   isTodoOverdue,
   overdueDays,
   hasTime,
@@ -185,12 +185,14 @@ export default function TodoPage() {
     [openTodos, todayStr],
   )
 
-  // 日历日边界：今天 = 今日截止 ∪ 逾期未完成；最近七天 = [今天, +7天] ∪ 逾期未完成
+  // 日历日边界：今天 = 今日截止（不含逾期）；最近七天 = [今天, +7天]（不含逾期）
   const weekEndStr = dayjs().add(7, 'day').format('YYYY-MM-DD')
   /**
    * 智能视图范围口径（Issue #128 重写）：
    * - 「全部待办 / 收集箱 / 今天 / 最近七天」只装**未完成**条目，已完成/已作废不再混入；
    * - 「已完成」「已作废」两个新视图是终态视图，只装对应状态，勾选框与操作按钮随之切换。
+   * - 「已过期」是独立预设清单：逾期条目**只**在这里出现，不再混进「今天 / 最近七天」，
+   *   与首页「今日待办只看今天」的口径保持一致。
    */
   const matchesSmart = (t: Todo): boolean => {
     // 终态视图：只认自己的状态，与日期/清单无关
@@ -202,11 +204,10 @@ export default function TodoPage() {
     if (selKind === 'inbox') return !listIdOf.get(t.id)
     if (!t.dueAt) return false
     const d = dayjs(t.dueAt).format('YYYY-MM-DD')
-    if (selKind === 'today') return isDueToday(t, todayStr)
-    // 「逾期」与「今天」的关系（Issue #134 四轮）：今天 = 今日到期 ∪ 逾期（含集，不变）；
-    // 逾期 = 其中截止日早于今天的那部分（按天口径，五轮），作为「今天」的收窄子视图独立成入口
+    if (selKind === 'today') return isTodoDueToday(t, todayStr)
+    // 「已过期」= 截止日早于今天的未完成条目（按天口径）；与「今天」天然互斥
     if (selKind === 'overdue') return isTodoOverdue(t, todayStr)
-    if (selKind === 'week') return d <= weekEndStr
+    if (selKind === 'week') return d >= todayStr && d <= weekEndStr
     return false
   }
   // 深链定位（Issue #128）：焦点条目并集兜底时必须过「当前视图」这道闸门，
@@ -241,6 +242,8 @@ export default function TodoPage() {
   const isDoneView = selKind === 'done' && !selListId
   const isVoidedView = selKind === 'voided' && !selListId
   const isTerminalView = isDoneView || isVoidedView
+  /** 「已过期」预设清单：独立空态文案（催办型清单，空态要给出正面反馈） */
+  const isOverdueView = selKind === 'overdue' && !selListId
   // Chip 仅在未完成视图有意义（终态视图本身已按状态过滤）
   const showPriorityChip = !isTerminalView
 
@@ -275,7 +278,7 @@ export default function TodoPage() {
     }
   }
 
-  // 固定视图顺序（Issue #128）：未完成区（全部待办 → 收集箱 → 今天 → 最近七天）
+  // 固定视图顺序（Issue #128）：未完成区（全部待办 → 收集箱 → 今天 → 已过期 → 最近七天）
   // 之后接终态区（已完成 / 已作废），最后分割线接「我的清单」
   const inboxCount = openTodos.filter((t) => !listIdOf.get(t.id)).length
   const smartLists: {
@@ -285,6 +288,8 @@ export default function TodoPage() {
     count: number
     /** 突出显示的固定入口：未选中时也用主色调样式与普通清单拉开层次 */
     prominent?: boolean
+    /** 催办型预设清单（已过期）：用 danger 色，与普通未完成视图拉开层次 */
+    danger?: boolean
     /** 终态视图（已完成/已作废）：与未完成视图之间加一条分隔线，视觉上分组（Issue #128） */
     terminal?: boolean
   }[] = [
@@ -300,20 +305,25 @@ export default function TodoPage() {
       key: 'today',
       icon: 'today',
       label: '今天',
-      count: openTodos.filter((t) => isDueToday(t, todayStr)).length,
+      count: openTodos.filter((t) => isTodoDueToday(t, todayStr)).length,
     },
     {
+      // 独立预设清单：逾期条目只在这里出现（首页「今日待办」同样只看今天）
       key: 'overdue',
       icon: 'warning',
-      label: '逾期',
+      label: '已过期',
       count: overdueTodos.length,
+      danger: true,
     },
     {
       key: 'week',
       icon: 'calendar_month',
       label: '最近七天',
-      count: openTodos.filter((t) => t.dueAt && dayjs(t.dueAt).format('YYYY-MM-DD') <= weekEndStr)
-        .length,
+      count: openTodos.filter((t) => {
+        if (!t.dueAt) return false
+        const d = dayjs(t.dueAt).format('YYYY-MM-DD')
+        return d >= todayStr && d <= weekEndStr
+      }).length,
     },
     // 终态视图（Issue #128）：与上方未完成视图同一层级，各自只装对应状态。
     // 计数恒显示（含 0），让「已完成/已作废」入口始终可点——无需先有数据才能进去看口径
@@ -428,14 +438,15 @@ export default function TodoPage() {
         <div className="mb-3 flex items-center gap-2 rounded-xl border border-danger/25 bg-danger/5 px-4 py-2.5 text-[0.9286rem] text-danger">
           <Icon name="warning" size={18} />
           <span className="flex-1">
-            有 <span className="font-semibold">{overdueTodos.length}</span> 条待办已逾期
+            有 <span className="font-semibold">{overdueTodos.length}</span> 条待办已过期
           </span>
           <button
             className="font-semibold underline underline-offset-2 hover:opacity-80"
             onClick={() => {
               setSelListId(null)
               setChipPriority(null)
-              setSelKind('today')
+              // 逾期条目只存在于「已过期」清单（首页与「今天」都不含逾期）
+              setSelKind('overdue')
             }}
           >
             立即查看
@@ -477,12 +488,16 @@ export default function TodoPage() {
                   !selListId && selKind === l.key
                     ? l.prominent
                       ? 'bg-primary font-semibold text-on-primary'
-                      : l.terminal
-                        ? 'bg-outline/15 font-semibold text-on-surface'
-                        : 'bg-primary-fixed font-semibold text-primary'
+                      : l.danger
+                        ? 'bg-danger font-semibold text-on-primary'
+                        : l.terminal
+                          ? 'bg-outline/15 font-semibold text-on-surface'
+                          : 'bg-primary-fixed font-semibold text-primary'
                     : l.prominent
                       ? 'bg-primary-container/10 font-semibold text-primary hover:bg-primary-container/20'
-                      : 'text-on-surface-variant hover:bg-surface-hover'
+                      : l.danger
+                        ? 'bg-danger-container/40 font-semibold text-danger hover:bg-danger-container/70'
+                        : 'text-on-surface-variant hover:bg-surface-hover'
                 }`}
               >
                 <Icon name={l.icon} size={19} />
@@ -491,7 +506,9 @@ export default function TodoPage() {
                   className={`text-[0.7857rem] ${
                     l.prominent && (selListId || selKind !== l.key)
                       ? 'font-semibold text-primary/70'
-                      : 'text-outline'
+                      : l.danger && (selListId || selKind !== l.key)
+                        ? 'font-semibold text-danger/80'
+                        : 'text-outline'
                   }`}
                 >
                   {l.count}
@@ -699,6 +716,12 @@ export default function TodoPage() {
                   icon="block"
                   title="还没有已作废的待办"
                   description="作废用于终止不再推进的事项，与删除不同——记录会保留在这里供回溯"
+                />
+              ) : isOverdueView ? (
+                <EmptyState
+                  icon="check_circle"
+                  title="没有已过期的待办"
+                  description="截止日早于今天且未完成的条目会落在这里，跨天才算过期"
                 />
               ) : (
                 <EmptyState icon="task_alt" title="这里空空如也" description="点击右上角新建待办" />
@@ -1052,10 +1075,10 @@ export default function TodoPage() {
                   : selKind === 'inbox'
                     ? isTodoOpen(saved) && !savedListId
                     : selKind === 'today'
-                      ? isTodoOpen(saved) && !!savedDay && savedDay <= todayStr
+                      ? isTodoOpen(saved) && !!savedDay && savedDay === todayStr
                       : selKind === 'overdue'
                         ? isTodoOverdue(saved, todayStr)
-                        : isTodoOpen(saved) && !!savedDay && savedDay <= weekEndStr
+                        : isTodoOpen(saved) && !!savedDay && savedDay >= todayStr && savedDay <= weekEndStr
           const chipOk =
             !chipPriority ||
             (isTodoOpen(saved) && matchesPriorityFilter(saved.priority, chipPriority))

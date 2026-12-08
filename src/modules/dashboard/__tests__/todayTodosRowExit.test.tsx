@@ -7,11 +7,12 @@
  * 消失，元素被 React 摘掉，`.anim-row-out` 根本没机会播：表现为「啪」地不见、下方行同时上跳。
  * 本文件锁住接入 `useRowExit` 之后的三条不变式：
  *
- *  1. **多条时**：打勾后行仍留在 DOM 上播退场，且**留在它原本所在的组**（不跨组跳动）。
+ *  1. **多条时**：打勾后行仍留在 DOM 上播退场，且**留在原位置**（不跳位）。
  *  2. **单条时**：打勾最后一条**不能整块卸载列表容器** —— 那是「清空今日待办」这个最该
  *     有退场表现的场景（TodoPage 曾踩过同一个坑，见 `todoRowExit.test.tsx` 头注释）。
  *  3. **退场行必须彻底不可交互**：它的数据来自快照（status 仍是 'todo'），此时再点一次
  *     会用过期数据覆盖当前记录 —— 表现为「点了没反应」实则写坏数据。
+ *  4. **逾期条目不进首页**：首页只有「今日到期」一组，逾期归待办中心「已过期」预设清单。
  *
  * ## 为什么 jsdom 里会走「保留存活项」分支
  * jsdom 没有 `window.matchMedia` → `isMotionOff()` 返回 false → 不构成降级环境。
@@ -99,23 +100,30 @@ describe('首页待办行退场', () => {
     expect(screen.getByText('乙')).toBeTruthy()
   })
 
-  it('退场行留在它原本所在的组，不跨组跳动', async () => {
-    const { rerender } = renderCard([overdue('逾期的甲'), dueToday('今日的乙')])
+  it('逾期条目不进首页：首页只有「今日到期」一组', () => {
+    renderCard([overdue('逾期的甲'), dueToday('今日的乙')])
+    // 只有一组列表（逾期组已移出首页，归待办中心「已过期」预设清单）
     const lists = screen.getAllByRole('list')
-    expect(lists).toHaveLength(2)
+    expect(lists).toHaveLength(1)
+    expect(within(lists[0]).getByText('今日的乙')).toBeTruthy()
+    expect(screen.queryByText('逾期的甲')).toBeNull()
+    expect(screen.queryByText('已逾期')).toBeNull()
+  })
 
-    // 打勾逾期组的那条
+  it('打勾后退场行留在原位置淡出，不凭空跳位', () => {
+    const { rerender } = renderCard([dueToday('甲'), dueToday('乙')])
     fireEvent.click(screen.getAllByTitle('标记完成')[0])
     rerender(
       <MemoryRouter>
-        <TodayTodosCard todayStr={today} todos={[todo('逾期的甲', { status: 'done' }), dueToday('今日的乙')]} />
+        <TodayTodosCard todayStr={today} todos={[todo('甲', { status: 'done' }), dueToday('乙')]} />
       </MemoryRouter>,
     )
 
-    // 仍在逾期组的 ul 里，而不是掉进今日组
-    const after = screen.getAllByRole('list')
-    expect(within(after[0]).getByText('逾期的甲')).toBeTruthy()
-    expect(within(after[1]).queryByText('逾期的甲')).toBeNull()
+    // 甲仍在唯一列表里、且排在乙之前（原地淡出，没有跳到别处）
+    const items = [...screen.getByRole('list').querySelectorAll('li')]
+    expect(items).toHaveLength(2)
+    expect(within(items[0]).getByText('甲')).toBeTruthy()
+    expect(within(items[1]).getByText('乙')).toBeTruthy()
   })
 
   it('打勾最后一条时列表容器不整块卸载（空态等退场播完才出现）', async () => {

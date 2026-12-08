@@ -48,14 +48,18 @@ it.each(['America/Los_Angeles', 'Asia/Tokyo'])('按上海日界分组并显示�
     </MemoryRouter>,
   )
 
-  expect(screen.getByText('3 待完成')).toBeTruthy()
-  expect(screen.getByText('1 逾期')).toBeTruthy()
+  // 首页只装「今天到期」：两条今日到期；逾期 / 次日 / 未设日期 / 已作废都不进首页
+  expect(screen.getByText('2 待完成')).toBeTruthy()
   expect(screen.getByRole('link', { name: /查看全部待办（5）/ })).toBeTruthy()
-  const [overdue, due] = screen.getAllByRole('list')
-  expect(within(overdue).getByText('12月2日 23:30 · 已逾期 2 天')).toBeTruthy()
-  expect(within(due).getByText('00:30 到期')).toBeTruthy()
-  expect(within(due).getByText('23:30 到期')).toBeTruthy()
+  const lists = screen.getAllByRole('list')
+  expect(lists).toHaveLength(1)
+  expect(within(lists[0]).getByText('00:30 到期')).toBeTruthy()
+  expect(within(lists[0]).getByText('23:30 到期')).toBeTruthy()
   expect(screen.queryByText('次日到期')).toBeNull()
+  // 逾期条目归待办中心「已过期」预设清单，首页不再展示、也不再有逾期计数胶囊
+  expect(screen.queryByText('两天前到期')).toBeNull()
+  expect(screen.queryByText('1 逾期')).toBeNull()
+  expect(screen.queryByText(/已逾期/)).toBeNull()
   expect(screen.queryByText('已作废')).toBeNull()
 })
 

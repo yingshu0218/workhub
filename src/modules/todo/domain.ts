@@ -123,8 +123,12 @@ export function hasTime(ts: number | null | undefined): ts is number {
 }
 
 /**
- * 「今天」口径（待办软件通行做法）：今日截止 ∪ 逾期未完成。
- * 待办中心筛选/计数、工作台今日日程卡、待办达成分母统一引用本函数。
+ * 「今天」并集口径（今日截止 ∪ 逾期未完成）。
+ *
+ * ⚠️ **当前生产界面已不再使用本函数**：首页「今日待办」与待办中心「今天」视图都已收窄为
+ * `isTodoDueToday`（只看今天），逾期条目改由待办中心「已过期」预设清单（`isTodoOverdue`）承载。
+ * 保留本函数是因为它是两个子口径的**并集定义**，`dueOverdue.test.ts` / `voidStatus.test.ts`
+ * 用它锁死「两组互斥且并集不变」这条领域不变式。
  * 作废条目（Issue #128）不进本口径：事项已终止，不再催办、不计逾期。
  */
 export function isDueToday(t: Pick<Todo, 'status' | 'dueAt'>, todayStr: string): boolean {
@@ -154,9 +158,9 @@ export function isTodoOverdue(
 /**
  * 「今日到期」判定：未完成 + 截止落在今天这一自然日（含今日已过点的条目）。
  *
- * 与 isDueToday（今日到期 ∪ 逾期）的关系：`isDueToday = isTodoDueToday || isTodoOverdue`。
- * 按天口径下两组天然互斥（今天 vs 今天之前），不会同时命中；
- * 今日已过点的条目仍留在「今日到期」组（按计划推进），只有跨天未完成才进「逾期」。
+ * **这是首页「今日待办」与待办中心「今天」视图的唯一口径**（只看今天，不含逾期）。
+ * 与 isTodoOverdue 按天天然互斥（今天 vs 今天之前），不会同时命中；
+ * 今日已过点的条目仍留在本组（按计划推进），只有跨天未完成才进「已过期」。
  */
 export function isTodoDueToday(
   t: Pick<Todo, 'status' | 'dueAt'>,
