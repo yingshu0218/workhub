@@ -296,7 +296,7 @@ export default function InspirationPage() {
             <Icon name="auto_awesome" className="text-[3.7143rem] text-outline" />
             <div className="text-[1.2143rem] font-semibold">抽取池暂时是空的</div>
             <div className="max-w-sm text-[0.9286rem] leading-relaxed text-on-surface-variant">
-              没有发现逾期待办、到期日程、待对账流水或久未跟进的客户。去工作台记录一笔，或先享受片刻清闲。
+              没有发现已过期待办、今日到期待办、待对账流水或久未跟进的客户。去工作台记录一笔，或先享受片刻清闲。
             </div>
             <button
               className="mt-2 rounded-lg bg-primary px-5 py-2.5 text-[0.9286rem] font-medium text-on-primary hover:bg-primary-hover"

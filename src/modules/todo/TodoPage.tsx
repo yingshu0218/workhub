@@ -30,6 +30,8 @@ import {
   isTodoVoided,
   isTodoDueToday,
   isTodoOverdue,
+  todoDayKey,
+  todayKey,
   overdueDays,
   hasTime,
   resolveFocusViewKind,
@@ -155,7 +157,8 @@ export default function TodoPage() {
     }
   }, [focusId, setSearchParams, todos])
 
-  const todayStr = dayjs().format('YYYY-MM-DD')
+  // 日界固定上海（与首页同源），不用设备本地时区
+  const todayStr = todayKey()
 
   // 列表排序（缺陷 D12 / 用例 #158）：**档位一级 + 创建时间二级**——
   //   · 未完成口径视图：「高 → 中 → 低 → 无」，同档位内按创建时间（由排序按钮切升/降）；
@@ -186,7 +189,7 @@ export default function TodoPage() {
   )
 
   // 日历日边界：今天 = 今日截止（不含逾期）；最近七天 = [今天, +7天]（不含逾期）
-  const weekEndStr = dayjs().add(7, 'day').format('YYYY-MM-DD')
+  const weekEndStr = todoDayKey(Date.now() + 7 * 86_400_000)
   /**
    * 智能视图范围口径（Issue #128 重写）：
    * - 「全部待办 / 收集箱 / 今天 / 最近七天」只装**未完成**条目，已完成/已作废不再混入；
@@ -203,7 +206,7 @@ export default function TodoPage() {
     if (selKind === 'all') return true
     if (selKind === 'inbox') return !listIdOf.get(t.id)
     if (!t.dueAt) return false
-    const d = dayjs(t.dueAt).format('YYYY-MM-DD')
+    const d = todoDayKey(t.dueAt)
     if (selKind === 'today') return isTodoDueToday(t, todayStr)
     // 「已过期」= 截止日早于今天的未完成条目（按天口径）；与「今天」天然互斥
     if (selKind === 'overdue') return isTodoOverdue(t, todayStr)
@@ -321,7 +324,7 @@ export default function TodoPage() {
       label: '最近七天',
       count: openTodos.filter((t) => {
         if (!t.dueAt) return false
-        const d = dayjs(t.dueAt).format('YYYY-MM-DD')
+        const d = todoDayKey(t.dueAt)
         return d >= todayStr && d <= weekEndStr
       }).length,
     },
@@ -1060,9 +1063,10 @@ export default function TodoPage() {
         onSaved={(saved, savedListIdArg) => {
           if (editing) return
           // 新建兜底：当前视图装不下新条目时自动切到能装下它的视图，避免保存成功却"看不到任何反应"。
-          // 视图枚举（Issue #128 三态）：清单匹配 / 全部待办(未完成恒可见) / 今天·最近七天(含逾期口径) /
-          // 收集箱(listId 空) / 已完成 / 已作废。终态条目自动落到对应终态视图。
-          const savedDay = saved.dueAt ? dayjs(saved.dueAt).format('YYYY-MM-DD') : undefined
+          // 视图枚举（Issue #128 三态）：清单匹配 / 全部待办(未完成恒可见) / 今天(仅今日到期) /
+          // 已过期(仅逾期) / 最近七天([今天,+7天]) / 收集箱(listId 空) / 已完成 / 已作废。
+          // 终态条目自动落到对应终态视图。
+          const savedDay = saved.dueAt ? todoDayKey(saved.dueAt) : undefined
           const savedListId = savedListIdArg
           const visible = selListId
             ? savedListId === selListId

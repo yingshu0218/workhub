@@ -1,14 +1,17 @@
 import dayjs from 'dayjs'
 import type { Customer, Todo, Transaction, Note } from '@/db/types'
 import { normalizeTodoPriority, todoPriorityFullLabel } from '@/modules/todo/priority'
-import { isTodoOpen } from '@/modules/todo/domain'
+import { isTodoOpen, isTodoOverdue, isTodoDueToday, overdueDays } from '@/modules/todo/domain'
 import { isCustomerBlacklisted } from '@/modules/crm/blacklist'
 
 /**
  * 灵感闪现规则引擎（Phase 6 · 戒点①：权重一律从源记录推导，不存快照）
- * 候选源：逾期待办（高/重要紧急权重最高）/ 到期日程 / 待对账交易 /
+ * 候选源：已过期待办（高/重要紧急权重最高）/ 今日到期待办 / 待对账交易 /
  *        久未跟进客户（距上次联系的天数）/ 沉睡笔记（30 天未更新）
  * 每类候选输出 理由文案 + 关联实体上下文 + 匹配合度%（原始分对最高分归一化）
+ *
+ * 待办的「已过期 / 今日到期」判定统一走 `@/modules/todo/domain` 的**按天**口径，
+ * 与待办中心「已过期」「今天」两个清单保持一致（见 buildCandidates 内注释）。
  */
 
 export type CandidateKind =
@@ -81,10 +84,15 @@ export interface EngineInput {
 
 function buildCandidates(input: EngineInput): InspirationCandidate[] {
   const now = Date.now()
+  const todayStr = dayjs(now).format('YYYY-MM-DD')
   const customersById = new Map(input.customers.map((c) => [c.id, c]))
   const candidates: InspirationCandidate[] = []
 
-  // ── 待办类：逾期（权重最高）与今日到期 ──
+  // ── 待办类：已过期（权重最高）与今日到期 ──
+  // ⚠️ 口径必须走领域层的**按天**判定（isTodoOverdue / isTodoDueToday），不能用
+  // `now - dueAt > 0` 按时刻算：按时刻算时，「今天上午到期」的条目下午就在这里报
+  // 「截止已过」，而待办中心「已过期」清单按天口径根本不收它 —— 同一条待办在两个
+  // 页面给出互相矛盾的分类，用户在待办中心找不到灵感页推荐的那条。
   for (const t of input.todos) {
     if (!isTodoOpen(t)) continue
     if (!t.dueAt) continue
@@ -104,34 +112,34 @@ function buildCandidates(input: EngineInput): InspirationCandidate[] {
     if (t.ledgerId)
       context.push({ icon: 'account_balance_wallet', label: '关联账本', value: t.ledgerId })
 
-    if (overdueMs > 0) {
-      const overdueDays = Math.floor(overdueMs / 86400_000)
+    if (isTodoOverdue(t, todayStr)) {
+      // 按天口径下恒 >= 1（跨天欠账才算过期）
+      const days = overdueDays(t, todayStr)
       // 存量 P1/P2/P3 先归一化再取权重，避免旧数据在引擎里拿到 undefined 分数
-      const score = PRIORITY_BASE[normalizeTodoPriority(t.priority)] + Math.min(40, overdueDays * 8)
+      const score = PRIORITY_BASE[normalizeTodoPriority(t.priority)] + Math.min(40, days * 8)
       candidates.push({
         id: `cand-todo-${t.id}`,
         kind: 'overdue-todo',
         title: t.title,
-        reason:
-          overdueDays >= 1
-            ? `已逾期 ${overdueDays} 天 · ${todoPriorityFullLabel(t.priority)} · ${PRIORITY_IMPACT_HINT[normalizeTodoPriority(t.priority)]}`
-            : `今天 ${dayjs(t.dueAt).format('HH:mm')} 截止已过 · ${todoPriorityFullLabel(t.priority)}`,
+        reason: `已过期 ${days} 天 · ${todoPriorityFullLabel(t.priority)} · ${PRIORITY_IMPACT_HINT[normalizeTodoPriority(t.priority)]}`,
         score,
         match: 0,
         todoId: t.id,
         customerId: t.customerId,
         context,
       })
-    } else {
-      const dueToday = dayjs(t.dueAt).isSame(dayjs(), 'day')
-      if (!dueToday) continue
+    } else if (isTodoDueToday(t, todayStr)) {
+      // 今日到期（含今日已过点的条目）：与待办中心「今天」同口径，不再按时刻拆成两半
       const hoursLeft = Math.max(0, Math.floor(overdueMs / -3600_000))
       const score = PRIORITY_BASE[normalizeTodoPriority(t.priority)] * 0.8 + Math.max(0, 20 - hoursLeft)
       candidates.push({
         id: `cand-todo-${t.id}`,
         kind: 'due-todo',
         title: t.title,
-        reason: `今天 ${dayjs(t.dueAt).format('HH:mm')} 截止 · 剩余 ${hoursLeft} 小时 · ${todoPriorityFullLabel(t.priority)}`,
+        reason:
+          hoursLeft > 0
+            ? `今天 ${dayjs(t.dueAt).format('HH:mm')} 截止 · 剩余 ${hoursLeft} 小时 · ${todoPriorityFullLabel(t.priority)}`
+            : `今天 ${dayjs(t.dueAt).format('HH:mm')} 截止 · 今日内完成 · ${todoPriorityFullLabel(t.priority)}`,
         score,
         match: 0,
         todoId: t.id,

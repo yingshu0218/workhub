@@ -40,6 +40,7 @@ import {
   settleTagsFromText,
 } from './tags'
 import { useTodoListIdOf, useTodoListOptions } from './hooks'
+import { todayKey, todoDayKey } from './domain'
 
 export function TodoFormDrawer({
   open,
@@ -88,11 +89,24 @@ export function TodoFormDrawer({
    * 截止日期快捷预设（2026-12-08）。
    *
    * 每次渲染现算而不是模块常量：跨零点后「今日」必须跟着走，否则第二天打开表单
-   * 点「今日」会写回昨天。时间统一取当天 23:59 —— 全天有效且创建后不会立刻逾期。
+   * 点「今日」会写回昨天。时间统一取当天 23:59 —— 全天有效且创建后不会立刻跨天过期。
+   *
+   * ⚠️ 「当天」按**上海日界**算（`todayKey()`），不用设备本地时区：首页与待办中心的
+   * 「今天」判定都固定上海日界，这里若用本地时区，非上海时区设备上点「今日」写出的
+   * dueAt 可能落不到首页的「今天」里 —— 表现为「点了今日，首页不显示」。
+   * 值仍格式化为**本地** `YYYY-MM-DDTHH:mm`：`datetime-local` 输入框本身就是本地时间语义。
    */
+  const shanghaiToday = todayKey()
+  const shanghaiTomorrow = todoDayKey(Date.now() + 86_400_000)
   const DUE_PRESETS = [
-    { label: '今日', value: dayjs().endOf('day').format('YYYY-MM-DDTHH:mm') },
-    { label: '明日', value: dayjs().add(1, 'day').endOf('day').format('YYYY-MM-DDTHH:mm') },
+    {
+      label: '今日',
+      value: dayjs(Date.parse(`${shanghaiToday}T23:59:00+08:00`)).format('YYYY-MM-DDTHH:mm'),
+    },
+    {
+      label: '明日',
+      value: dayjs(Date.parse(`${shanghaiTomorrow}T23:59:00+08:00`)).format('YYYY-MM-DDTHH:mm'),
+    },
   ]
   const [error, setError] = useState('')
   const [seedKey, setSeedKey] = useState(0)
@@ -392,7 +406,7 @@ export function TodoFormDrawer({
               {/* 日期快捷按钮（2026-12-08）：截止时间原先只能开日历逐格点选，
                   而「今天 / 明天」是绝大多数待办的真实归属 —— 给两个一键入口。
                   时间统一落在当天 23:59：既保证条目整天有效，又不会因为「设成上午」
-                  而在创建后立刻变成逾期（首页会把它归进「已逾期」）。 */}
+                  而在创建后立刻跨天过期（过了今天就会掉进待办中心「已过期」清单）。 */}
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {DUE_PRESETS.map(({ label, value }) => {
                   const selected = !!dueAt && dueAt === value

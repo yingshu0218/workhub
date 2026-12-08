@@ -14,6 +14,27 @@
 import dayjs from 'dayjs'
 import type { Todo } from '@/db/types'
 
+/**
+ * 业务日界固定为上海时区（与首页 `dashboard/calendar.ts` 的 `shanghaiDayKey` 同源）。
+ *
+ * ## 为什么不能用 `dayjs(ts).format('YYYY-MM-DD')`
+ * 那是**设备本地时区**的日界。首页早已刻意固定上海日界（并有跨时区回归测试），
+ * 待办中心却一直用本地时区 —— 设备时区不是上海时，跨零点前后会出现
+ * 「同一条待办在首页算今天、在待办中心算已过期」的自相矛盾。
+ * 日界判定一律走 `todoDayKey`，不再各处手写 `dayjs(...).format('YYYY-MM-DD')`。
+ */
+const SHANGHAI_DAY = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' })
+
+/** 时间戳 → 上海日界下的 `YYYY-MM-DD`（全站日界判定的唯一入口） */
+export function todoDayKey(timestamp: number): string {
+  return SHANGHAI_DAY.format(timestamp)
+}
+
+/** 当前时刻的上海日界日期（`todayStr` 的唯一来源） */
+export function todayKey(): string {
+  return todoDayKey(Date.now())
+}
+
 /** 未完成判定：所有「未完成」口径的唯一入口（界面上就是「未完成」，无额外状态位） */
 export function isTodoOpen(t: Pick<Todo, 'status'>): boolean {
   return t.status === 'todo'
@@ -133,7 +154,7 @@ export function hasTime(ts: number | null | undefined): ts is number {
  */
 export function isDueToday(t: Pick<Todo, 'status' | 'dueAt'>, todayStr: string): boolean {
   if (!isTodoOpen(t) || !t.dueAt) return false
-  return dayjs(t.dueAt).format('YYYY-MM-DD') <= todayStr
+  return todoDayKey(t.dueAt) <= todayStr
 }
 
 /**
@@ -149,10 +170,10 @@ export function isDueToday(t: Pick<Todo, 'status' | 'dueAt'>, todayStr: string):
  */
 export function isTodoOverdue(
   t: Pick<Todo, 'status' | 'dueAt'>,
-  todayStr: string = dayjs().format('YYYY-MM-DD'),
+  todayStr: string = todayKey(),
 ): boolean {
   if (!isTodoOpen(t) || !t.dueAt) return false
-  return dayjs(t.dueAt).format('YYYY-MM-DD') < todayStr
+  return todoDayKey(t.dueAt) < todayStr
 }
 
 /**
@@ -167,7 +188,7 @@ export function isTodoDueToday(
   todayStr: string,
 ): boolean {
   if (!isTodoOpen(t) || !t.dueAt) return false
-  return dayjs(t.dueAt).format('YYYY-MM-DD') === todayStr
+  return todoDayKey(t.dueAt) === todayStr
 }
 
 /**
@@ -176,8 +197,9 @@ export function isTodoDueToday(
  */
 export function overdueDays(
   t: Pick<Todo, 'status' | 'dueAt'>,
-  todayStr: string = dayjs().format('YYYY-MM-DD'),
+  todayStr: string = todayKey(),
 ): number {
   if (!isTodoOverdue(t, todayStr) || !t.dueAt) return 0
-  return dayjs(todayStr).diff(dayjs(t.dueAt).format('YYYY-MM-DD'), 'day')
+  // 两端都是上海日界下的日期串，dayjs 解析无时区日期串不会引入偏移
+  return dayjs(todayStr).diff(todoDayKey(t.dueAt), 'day')
 }

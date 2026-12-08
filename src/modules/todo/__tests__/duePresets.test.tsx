@@ -3,16 +3,24 @@
  * 截止时间快捷按钮（2026-12-08）。
  *
  * 需求：创建待办时「今日 / 明日」要能一键点选，而不是每次开日历逐格点。
- * 关键口径：时间落在当天 23:59 —— 全天有效，且创建后不会立刻变成逾期
- * （首页「今日待办」按 dueAt 分组，设成上午会当场落进「已逾期」）。
+ * 关键口径：时间落在当天 23:59 —— 全天有效，且创建后不会立刻跨天过期
+ * （过了今天就会掉进待办中心「已过期」清单）。
+ *
+ * ⚠️ 「当天」按**上海日界**算，与首页 / 待办中心的「今天」判定同源。
+ * 设备时区不是上海时，本地 `endOf('day')` 会落到别的上海日上 —— 点「今日」首页却不显示。
  */
 import { afterEach, expect, it, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import dayjs from 'dayjs'
 import 'fake-indexeddb/auto'
 import { TodoFormDrawer } from '../TodoFormDrawer'
+import { todayKey, todoDayKey } from '../domain'
 
 vi.mock('@/platform/request', () => ({ clientRequest: async () => ({ items: [] }) }))
+
+/** 上海日界下「今天 / 明天 23:59」在**本地**输入框里的取值 */
+const presetValue = (dayKey: string) =>
+  dayjs(Date.parse(`${dayKey}T23:59:00+08:00`)).format('YYYY-MM-DDTHH:mm')
 
 afterEach(() => {
   cleanup()
@@ -32,10 +40,19 @@ it('今日 / 明日 快捷按钮直接可点，一点即填入对应日期', () 
   expect(dueInput().value).toBe('')
 
   fireEvent.click(screen.getByRole('button', { name: '今日' }))
-  expect(dueInput().value).toBe(dayjs().endOf('day').format('YYYY-MM-DDTHH:mm'))
+  expect(dueInput().value).toBe(presetValue(todayKey()))
 
   fireEvent.click(screen.getByRole('button', { name: '明日' }))
-  expect(dueInput().value).toBe(dayjs().add(1, 'day').endOf('day').format('YYYY-MM-DDTHH:mm'))
+  expect(dueInput().value).toBe(presetValue(todoDayKey(Date.now() + 86_400_000)))
+})
+
+it('「今日」写出的 dueAt 确实落在上海日界的今天（与首页「今天」同口径）', () => {
+  renderDrawer()
+  fireEvent.click(screen.getByRole('button', { name: '今日' }))
+  const local = dueInput().value
+  // datetime-local 的值按本地时区解析回时间戳
+  const ts = dayjs(local).valueOf()
+  expect(todoDayKey(ts)).toBe(todayKey())
 })
 
 it('已选中的快捷按钮再点一次取消，且可用「清除」清空', () => {

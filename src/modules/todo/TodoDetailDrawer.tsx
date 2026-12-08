@@ -14,6 +14,7 @@ import {
   isTodoVoided,
   isTodoOverdue,
   overdueDays,
+  todayKey,
   hasTime,
   todoStatusLabel,
 } from './domain'
@@ -52,7 +53,8 @@ export function TodoDetailDrawer({
   const projects = useCollection<Project>('projects')
   const transactions = useCollection<Transaction>('transactions')
   const navigate = useNavigate()
-  const todayStr = dayjs().format('YYYY-MM-DD')
+  // 日界固定上海（与首页、待办列表同源）
+  const todayStr = todayKey()
   // 状态流转失败提示（与列表行同款：不静默失败）
   const [busy, setBusy] = useState(false)
 
