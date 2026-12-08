@@ -73,3 +73,21 @@ it('账号、站点、恢复世代的缓存与token各自隔离；旧草稿和�
   p.setEndpoint('https://one.example.test')
   expect(a.getAuthToken()).toBe('one-secret')
 })
+
+it('网页版恒用当前站点同源地址：本地残留的站点配置不生效，服务路径保持相对', async () => {
+  // 网页版自己就是中台：地址由浏览器当前站点决定，任何本地配置都不能改写它。
+  localStorage.setItem('workhub.server', 'https://stale.example.test')
+  const p = await import('../endpoint')
+  expect(p.endpointBase()).toBe(location.origin)
+  expect(p.endpointUrl('/api/workhub/sync')).toBe('/api/workhub/sync')
+  expect(() => p.endpointUrl('//other.example.test')).toThrow()
+
+  p.setEndpoint('https://ignored.example.test')
+  expect(p.endpointBase()).toBe(location.origin)
+  expect(p.endpointUrl('/api/workhub/sync')).toBe('/api/workhub/sync')
+
+  const fetchFn = vi.fn(async (_url: string) => Response.json({ ok: true }))
+  vi.stubGlobal('fetch', fetchFn)
+  await p.endpointFetch('/setup/status')
+  expect(fetchFn.mock.calls[0][0]).toBe('/setup/status')
+})

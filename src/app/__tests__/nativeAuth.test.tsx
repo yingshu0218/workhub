@@ -69,3 +69,41 @@ it('原生冷启动离线或认证503不能打开私人旧缓存', async () => {
   expect(await screen.findByRole('alert')).toBeTruthy()
   expect(screen.queryByText('OLD PRIVATE CACHE')).toBeNull()
 })
+it('原生端未填写站点地址时不发任何请求、也不展示登录表单，登录校验无法完成', async () => {
+  const fetchFn = vi.fn(async (url: string) => {
+    if (url.endsWith('/setup/status')) return Response.json({ needsSetup: false })
+    if (url.endsWith('/relay/auth-status'))
+      return Response.json({ enabled: true, initialized: true })
+    throw new Error('unexpected ' + url)
+  })
+  vi.stubGlobal('fetch', fetchFn)
+  render(
+    <AuthGate>
+      <p>VERIFIED PRIVATE VIEW</p>
+    </AuthGate>,
+  )
+  const server = await screen.findByLabelText('VPS HTTPS 地址')
+  // 地址没配好之前：登录表单和业务界面都不可见，且一个请求都不许发出去
+  expect(screen.queryByLabelText('用户名或邮箱')).toBeNull()
+  expect(screen.queryByText('VERIFIED PRIVATE VIEW')).toBeNull()
+  expect(fetchFn).not.toHaveBeenCalled()
+
+  // 空地址不能放行
+  fireEvent.click(screen.getByRole('button', { name: '连接并登录' }))
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(screen.queryByLabelText('用户名或邮箱')).toBeNull()
+  expect(fetchFn).not.toHaveBeenCalled()
+
+  // 带路径的不是站点根地址，同样被拒
+  fireEvent.change(server, { target: { value: 'https://vps.example.test/sub' } })
+  fireEvent.click(screen.getByRole('button', { name: '连接并登录' }))
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(screen.queryByLabelText('用户名或邮箱')).toBeNull()
+  expect(fetchFn).not.toHaveBeenCalled()
+
+  // 只有合法的站点根地址才放行到登录页
+  fireEvent.change(server, { target: { value: 'https://vps.example.test' } })
+  fireEvent.click(screen.getByRole('button', { name: '连接并登录' }))
+  expect(await screen.findByLabelText('用户名或邮箱')).toBeTruthy()
+  expect(fetchFn).toHaveBeenCalled()
+})
