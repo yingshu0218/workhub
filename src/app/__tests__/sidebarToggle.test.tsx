@@ -85,12 +85,17 @@ describe('侧栏伸缩按钮（2026-10-19）', () => {
     expect(aside().getAttribute('data-collapsed')).toBe('true')
   })
 
-  it('②b 图标轨态：菜单项只剩图标（文案收起），但名称仍可通过 title 读到', () => {
+  it('②b 图标轨态：菜单项只剩图标（文案视觉收拢且对读屏隐藏），名称仍可通过 title 读到', () => {
     renderLayout()
     fireEvent.click(screen.getByLabelText('收起左侧菜单'))
     const todoLink = document.querySelector('a[href="/todo"]') as HTMLElement
-    expect(todoLink.textContent?.trim()).toBe('')
+    // 2026-12-08：文案不再卸载（卸载会在宽度过渡的 200ms 里凭空消失），
+    // 改为保持挂载 + CSS 收拢，因此判据从「文本为空」换成「对读屏隐藏」。
+    const label = todoLink.querySelector('.app-sidebar-label')
+    expect(label).toBeTruthy()
+    expect(label?.getAttribute('aria-hidden')).toBe('true')
     expect(todoLink.getAttribute('title')).toBe('待办事项')
+    expect(todoLink.getAttribute('aria-label')).toBe('待办事项')
   })
 
   it('②c 展开态菜单项带文案、不带冗余 title（不打扰鼠标）', () => {
@@ -98,6 +103,19 @@ describe('侧栏伸缩按钮（2026-10-19）', () => {
     const todoLink = document.querySelector('a[href="/todo"]') as HTMLElement
     expect(todoLink.textContent).toContain('待办')
     expect(todoLink.getAttribute('title')).toBeNull()
+    expect(todoLink.querySelector('.app-sidebar-label')?.getAttribute('aria-hidden')).toBeNull()
+  })
+
+  it('②d 图标轨态菜单项收成方形居中按钮，展开态撑满整行', () => {
+    renderLayout()
+    const todoLink = document.querySelector('a[href="/todo"]') as HTMLElement
+    expect(todoLink.className).toContain('w-full')
+
+    fireEvent.click(screen.getByLabelText('收起左侧菜单'))
+    const collapsed = document.querySelector('a[href="/todo"]') as HTMLElement
+    expect(collapsed.className).toContain('w-10')
+    expect(collapsed.className).toContain('justify-center')
+    expect(collapsed.className).not.toContain('w-full')
   })
 
   it('③ ⌘B 已注册为全局快捷键，且与按钮同一动作', () => {

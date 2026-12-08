@@ -181,7 +181,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   // 桌面断点以下侧栏整体隐藏（MobileTabBar 接管），悬停态随之失效
   const railOpen = collapsed && hoverOpen
   const iconOnly = collapsed && !railOpen
-  const navAlignment = iconOnly ? 'justify-center px-0' : 'gap-3 px-3'
+  // 折叠态菜单项收成 40×40 方形居中按钮（图标轨可用宽度正好 40px：56px 轨 - nav 的 px-2），
+  // 展开态撑满整行。两种形态各自成立，而不是把展开态硬挤成一条窄缝。
+  const navAlignment = iconOnly ? 'mx-auto h-10 w-10 shrink-0 justify-center px-0' : 'w-full gap-3 px-3'
 
   // 滑动位置指示器：主导航区与设置区各一个实例 —— 两区之间隔着分割线，
   // 共用一个会让竖条横穿分割线去追另一个区的激活项。
@@ -232,7 +234,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         style={{ width: collapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED }}
       >
         <aside
-          className={`app-sidebar absolute inset-y-0 left-0 flex flex-col bg-surface-container-lowest transition-[width] duration-200 ${
+          className={`app-sidebar absolute inset-y-0 left-0 flex flex-col bg-surface-container-lowest ${
             railOpen ? 'z-30 border-r border-outline-variant/40 shadow-[8px_0_24px_rgba(0,0,0,0.10)]' : 'border-r border-outline-variant/40'
           }`}
           style={{ width: railOpen ? SIDEBAR_WIDTH_EXPANDED : collapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED }}
@@ -241,19 +243,22 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           onMouseEnter={collapsed ? openHover : undefined}
           onMouseLeave={collapsed ? closeHover : undefined}
         >
-          {/* 折叠轨只放居中的展开按钮，品牌和按钮并排会超出 56px。 */}
+          {/* 折叠轨只放居中的展开按钮，品牌和按钮并排会超出 56px。
+              品牌块**不卸载**、靠 `.app-sidebar-label` 收拢 —— 卸载会让它在宽度过渡的
+              200ms 里凭空消失，按钮同时跳位。 */}
           <div className={`flex h-[68px] shrink-0 items-center gap-2.5 ${iconOnly ? 'justify-center px-2' : 'px-3'}`}>
-            {!iconOnly && (
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
-                  <Icon name="flight_takeoff" fill />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-[1.0714rem] font-bold leading-tight">寻鸽工作台</div>
-                  <div className="truncate text-[0.7857rem] text-outline">{workspaceName}</div>
-                </div>
+            <div
+              className="app-sidebar-label flex min-w-0 flex-1 items-center gap-2.5"
+              aria-hidden={iconOnly || undefined}
+            >
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
+                <Icon name="flight_takeoff" fill />
               </div>
-            )}
+              <div className="min-w-0">
+                <div className="truncate text-[1.0714rem] font-bold leading-tight">寻鸽工作台</div>
+                <div className="truncate text-[0.7857rem] text-outline">{workspaceName}</div>
+              </div>
+            </div>
             <button
               type="button"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-outline transition-colors hover:bg-surface-hover hover:text-on-surface"
@@ -316,8 +321,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                       .join(' ')
                   }}
                 >
-                  <Icon name={item.icon} />
-                  {!iconOnly && item.label}
+                  <Icon name={item.icon} className="shrink-0" />
+                  <span className="app-sidebar-label" aria-hidden={iconOnly || undefined}>
+                    {item.label}
+                  </span>
                 </NavLink>
               )
             })}
@@ -342,8 +349,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                       : 'text-on-surface-variant hover:bg-surface-hover'
                   }`}
                 >
-                  <Icon name={icon} />
-                  {!iconOnly && label}
+                  <Icon name={icon} className="shrink-0" />
+                  <span className="app-sidebar-label" aria-hidden={iconOnly || undefined}>
+                    {label}
+                  </span>
                 </NavLink>
               ))}
             </nav>
@@ -351,25 +360,23 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             {/* 账号 / 工作区切换 */}
             <div className="relative" ref={wsRef}>
               <button
-                className={`app-nav-link flex w-full items-center rounded-lg py-2 hover:bg-surface-hover ${navAlignment} ${pathname === '/profile' ? 'is-active bg-primary-fixed' : ''}`}
+                className={`app-nav-link flex items-center rounded-lg hover:bg-surface-hover ${iconOnly ? 'py-0' : 'py-2'} ${navAlignment} ${pathname === '/profile' ? 'is-active bg-primary-fixed' : ''}`}
                 onClick={() => CAN_SWITCH_WORKSPACE ? setWsOpen((o) => !o) : navigate('/profile')}
                 title="账号偏好设置"
               >
                 <Avatar name={identity.name} size={32} />
-                {!iconOnly && (
-                  <>
-                    <div className="flex-1 text-left">
-                      <div className="text-[0.9286rem] font-medium leading-tight">{identity.name}</div>
-                      <div className="text-[0.7857rem] text-outline">{workspaceName}</div>
-                    </div>
-                    {CAN_SWITCH_WORKSPACE && (
-                      <Icon
-                        name={wsOpen ? 'keyboard_arrow_up' : 'keyboard_arrow_down'}
-                        className="text-[1.2857rem] text-outline"
-                      />
-                    )}
-                  </>
-                )}
+                <div className="app-sidebar-label flex min-w-0 flex-1 items-center gap-2.5" aria-hidden={iconOnly || undefined}>
+                  <div className="min-w-0 flex-1 text-left">
+                    <div className="truncate text-[0.9286rem] font-medium leading-tight">{identity.name}</div>
+                    <div className="truncate text-[0.7857rem] text-outline">{workspaceName}</div>
+                  </div>
+                  {CAN_SWITCH_WORKSPACE && (
+                    <Icon
+                      name={wsOpen ? 'keyboard_arrow_up' : 'keyboard_arrow_down'}
+                      className="shrink-0 text-[1.2857rem] text-outline"
+                    />
+                  )}
+                </div>
               </button>
 
             {CAN_SWITCH_WORKSPACE && wsPresent && (

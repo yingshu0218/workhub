@@ -845,6 +845,52 @@ body {
    两者都是「倍率置 0 + 停掉所有 animation + 去掉 transform 反馈」。
    ===================================================================== */
 
+/* =====================================================================
+   侧栏折叠 / 展开的两种形态（2026-12-08）
+
+   ① 侧栏本体：宽度与「悬停浮出」的投影一起过渡。
+   ② 菜单文案**保持挂载**，靠 opacity + 位移 + 宽度收拢进出。
+      ⚠️ 为什么不能用「卸载」：aside 宽度过渡约 200ms，文案若在首帧就被摘掉，
+      这 200ms 里看到的是「图标还在原位、文字凭空消失」的空档；反向展开同理。
+      保持挂载后文案跟着宽度一起淡入淡出，观感才是连续的。
+   ③ 折叠态菜单项收成 40×40 方形居中按钮，展开态撑满整行 —— 两种形态各自成立，
+      而不是把展开态硬挤成一条窄缝。
+   ④ 时长一律走 motion token：倍率降级 / 无障碍关闭自动生效（见本文件动效总则）。
+   ===================================================================== */
+
+.app-sidebar {
+  transition:
+    width calc(var(--motion-duration-base) * var(--motion-duration-scale)) var(--ease-standard),
+    box-shadow calc(var(--motion-duration-base) * var(--motion-duration-scale)) var(--ease-standard);
+}
+
+.app-sidebar-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    opacity calc(var(--motion-duration-fast) * var(--motion-duration-scale)) var(--ease-standard),
+    transform calc(var(--motion-duration-base) * var(--motion-duration-scale)) var(--ease-decelerate);
+}
+
+/* 仅「图标轨」形态（收起且未悬停浮出）收掉文案；悬停浮出时原样回来。 */
+.app-sidebar[data-collapsed='true'][data-rail-open='false'] .app-sidebar-label {
+  width: 0;
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+}
+
+/* 侧栏菜单项的形态过渡。⚠️ 限定在 `.app-sidebar` 内 —— `.app-nav-link` 还被 CRM 分组
+   导航复用（CustomerGroupNav），全局改会波及那边。 */
+.app-sidebar .app-nav-link {
+  transition:
+    padding-inline calc(var(--motion-duration-base) * var(--motion-duration-scale)) var(--ease-standard),
+    gap calc(var(--motion-duration-base) * var(--motion-duration-scale)) var(--ease-standard),
+    background-color calc(var(--motion-duration-fast) * var(--motion-duration-scale)) var(--ease-standard),
+    color calc(var(--motion-duration-fast) * var(--motion-duration-scale)) var(--ease-standard);
+}
+
 :root[data-motion='reduced'] {
   --motion-duration-scale: 0.55;
 }
@@ -900,6 +946,13 @@ body {
   transition: none;
 }
 
+/* 侧栏折叠同理：宽度 / 文案淡入淡出都走 transition，降级下直接落位。 */
+:root[data-motion='off'] .app-sidebar,
+:root[data-motion='off'] .app-sidebar-label,
+:root[data-motion='off'] .app-sidebar .app-nav-link {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-duration-scale: 0;
@@ -941,6 +994,12 @@ body {
   }
 
   .app-nav-indicator {
+    transition: none;
+  }
+
+  .app-sidebar,
+  .app-sidebar-label,
+  .app-sidebar .app-nav-link {
     transition: none;
   }
 }

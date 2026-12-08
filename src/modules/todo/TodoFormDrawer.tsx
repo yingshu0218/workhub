@@ -84,6 +84,16 @@ export function TodoFormDrawer({
   const [tagNotice, setTagNotice] = useState('')
   const listOptions = useTodoListOptions()
   const formListIdOf = useTodoListIdOf()
+  /**
+   * 截止日期快捷预设（2026-12-08）。
+   *
+   * 每次渲染现算而不是模块常量：跨零点后「今日」必须跟着走，否则第二天打开表单
+   * 点「今日」会写回昨天。时间统一取当天 23:59 —— 全天有效且创建后不会立刻逾期。
+   */
+  const DUE_PRESETS = [
+    { label: '今日', value: dayjs().endOf('day').format('YYYY-MM-DDTHH:mm') },
+    { label: '明日', value: dayjs().add(1, 'day').endOf('day').format('YYYY-MM-DDTHH:mm') },
+  ]
   const [error, setError] = useState('')
   const [seedKey, setSeedKey] = useState(0)
   const tagInputRef = useRef<HTMLInputElement>(null)
@@ -379,6 +389,39 @@ export function TodoFormDrawer({
                 value={dueAt}
                 onChange={(e) => setDueAt(e.target.value)}
               />
+              {/* 日期快捷按钮（2026-12-08）：截止时间原先只能开日历逐格点选，
+                  而「今天 / 明天」是绝大多数待办的真实归属 —— 给两个一键入口。
+                  时间统一落在当天 23:59：既保证条目整天有效，又不会因为「设成上午」
+                  而在创建后立刻变成逾期（首页会把它归进「已逾期」）。 */}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {DUE_PRESETS.map(({ label, value }) => {
+                  const selected = !!dueAt && dueAt === value
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setDueAt(selected ? '' : value)}
+                      className={`rounded-md border px-2.5 py-1 text-[0.7857rem] transition-colors ${
+                        selected
+                          ? 'border-primary bg-primary-fixed font-medium text-primary'
+                          : 'border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+                {dueAt && (
+                  <button
+                    type="button"
+                    onClick={() => setDueAt('')}
+                    className="rounded-md px-2 py-1 text-[0.7857rem] text-outline transition-colors hover:text-danger"
+                  >
+                    清除
+                  </button>
+                )}
+              </div>
             </Field>
 
             <Field label="所属清单">
