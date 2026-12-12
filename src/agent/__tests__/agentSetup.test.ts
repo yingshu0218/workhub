@@ -28,6 +28,7 @@ import {
   collectToolSkills,
   parseArgs,
   httpBaseFromRelayUrl,
+  siteFromCred,
   isManagedToolSkillContent,
   TARGETS,
   REPO_ROOT,
@@ -452,6 +453,9 @@ describe('参数解析', () => {
     expect(httpBaseFromRelayUrl('wss://team.fpigeon.fun/relay')).toBe('https://team.fpigeon.fun/relay')
     expect(httpBaseFromRelayUrl('ws://127.0.0.1:9001/relay/')).toBe('http://127.0.0.1:9001/relay')
     expect(httpBaseFromRelayUrl('')).toBe('')
+    const url = 'wss://site.example.test/relay/?catalog=full'
+    expect(httpBaseFromRelayUrl(url)).toBe('https://site.example.test/relay')
+    expect(siteFromCred({ url })).toBe('https://site.example.test')
   })
 })
 

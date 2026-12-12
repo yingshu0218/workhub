@@ -3,7 +3,7 @@ import { Button, Card } from '@/design-system/ui'
 import { endpointFetch, endpointBase, setEndpoint, onConnectionChange } from '@/platform/endpoint'
 import { activateClientSession, clientSession, suspendClientSession } from '@/storage/clientSession'
 import { saveAuthSession, getAuthOwner, getAuthIdentity, clearAuthSession } from '@/shared/authToken'
-import { isServerFirstWeb } from '@/platform/env'
+import { isServerFirstWeb, isTauri } from '@/platform/env'
 
 /** 生产与原生必须在线核实身份、恢复世代和客户端协议，失败时关闭业务界面。 */
 
@@ -85,8 +85,8 @@ const IDENTITY_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
 export function AuthGate({ children }: { children: ReactNode }) {
   const [retry, setRetry] = useState(0)
   const [cacheKey,setCacheKey] = useState('')
-  const [server,setServer] = useState(endpointBase())
-  const [needsServer,setNeedsServer] = useState(!endpointBase() && isServerFirstWeb())
+  const [server, setServer] = useState(endpointBase)
+  const [needsServer, setNeedsServer] = useState(() => isTauri() && !endpointBase())
   const [changeCompletion,setChangeCompletion] = useState<ChangeCompletion | null>(null)
   const openSession = useCallback(async () => {
     if(isServerFirstWeb()){
@@ -142,7 +142,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
       throw failure
     }
   }, [openSession])
-  useEffect(()=>{const fault=()=>{suspendClientSession();setPhase('unavailable')};const off=onConnectionChange(()=>{queueMicrotask(()=>{if(!clientSession() || clientSession()?.server!==endpointBase()){if(clientSession())suspendClientSession();setPhase('checking');setRetry(n=>n+1)}})});window.addEventListener('workhub:auth-fault',fault);return()=>{off();window.removeEventListener('workhub:auth-fault',fault)}},[])
   const [phase, setPhase] = useState<Phase>('checking')
   const [identity, setIdentity] = useState('')
   const [password, setPassword] = useState('')
@@ -158,12 +157,53 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [setupError, setSetupError] = useState('')
   const [setupBusy, setSetupBusy] = useState(false)
 
-  /**
-   * 放行后立刻以服务端为准对齐一次（2026-11-03，配合「服务端唯一真源」）。
-   *
-   * 为什么不在启动时对齐：这一步需要 token，而 token 只在登录成功后才有。
-   * 动态 import 是为了不让登录页静态依赖存储/同步层（未登录时根本用不上）。
-   */
+  const clearForms = useCallback(() => {
+    // 不把旧站尚未提交的身份、密码或初始化步骤带到新站。旧站缓存和草稿仍按站点隔离。
+    setIdentity('')
+    setPassword('')
+    setNewPw('')
+    setConfirmPw('')
+    setChangeCompletion(null)
+    setSetupIdentity('')
+    setSetupPw('')
+    setSetupConfirm('')
+    setSetupWorkspace(DEFAULT_WORKSPACE_NAME)
+    setSetupError('')
+    setError('')
+  }, [])
+  useEffect(() => {
+    let stopped = false
+    const fault = () => {
+      // 暂停会话也会发出连接变更。同步接口持续失败时必须等待手动重试，防止反复挂载私人页面。
+      stopped = true
+      suspendClientSession()
+      clearForms()
+      setError('工作台连接中断，请检查服务器后重试')
+      setPhase('unavailable')
+    }
+    const off = onConnectionChange(() => {
+      // 地址表单提交会触发下方认证流程，避免在同一次切换中重复请求。
+      if (needsServer) return
+      queueMicrotask(() => {
+        if (stopped) return
+        const session = clientSession()
+        if (session?.server === endpointBase()) return
+        if (session) {
+          clearForms()
+          suspendClientSession()
+          return
+        }
+        setPhase('checking')
+        setRetry(n => n + 1)
+      })
+    })
+    window.addEventListener('workhub:auth-fault', fault)
+    return () => {
+      stopped = true
+      off()
+      window.removeEventListener('workhub:auth-fault', fault)
+    }
+  }, [needsServer, retry, clearForms])
 
   useEffect(() => {
     let cancelled = false
@@ -460,6 +500,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (!res.ok) {
           if (res.status === 409) {
             // 别人先初始化了：让位给登录页，别让用户对着一个必然失败的按钮反复点
+            setSetupPw('')
+            setSetupConfirm('')
             setIdentity(user)
             setError(body.error || '已完成初始化，请直接登录')
             setPhase('login')
@@ -499,9 +541,60 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const input =
     'mt-1 w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-[0.9286rem] text-on-surface'
 
-  if (phase === 'unavailable') return <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 bg-surface"><p>{error || '认证服务暂时不可用，请重试'}</p><Button onClick={() => { setError(''); setRetry(n => n + 1) }}>重试</Button></div>
+  function editServer() {
+    clearForms()
+    setServer(endpointBase())
+    setNeedsServer(true)
+  }
 
-  if(needsServer) return <div className="mx-auto max-w-lg p-6"><h1>连接个人服务器</h1><label>VPS HTTPS 地址<input className={input} value={server} onChange={e=>setServer(e.target.value)} /></label>{error&&<p role="alert">{error}</p>}<Button onClick={()=>{try{setEndpoint(server);setNeedsServer(false);setRetry(n=>n+1)}catch(e){setError(String(e))}}}>连接并登录</Button></div>
+  if (needsServer) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-surface px-4">
+        <form className={box} noValidate onSubmit={e => {
+          e.preventDefault()
+          try {
+            setEndpoint(server)
+            setError('')
+            setPhase('checking')
+            setNeedsServer(false)
+          } catch (err) {
+            setError(err instanceof TypeError ? '请填写完整的 HTTPS 站点地址' : errorMessage(err))
+          }
+        }}>
+          <h1 className="text-[1.1429rem] font-semibold text-on-surface">连接个人服务器</h1>
+          <label className={label}>
+            VPS HTTPS 地址
+            <input className={input} type="url" autoCapitalize="none" spellCheck={false}
+              value={server} onChange={e => setServer(e.target.value)} autoFocus />
+          </label>
+          <p className="mt-2 text-sm text-on-surface-variant">切换服务器会重新验证身份，原站点的草稿会保留在本机。</p>
+          {error && <p role="alert" className="mt-3 text-sm text-error">{error}</p>}
+          <Button type="submit" className="mt-4 w-full justify-center">连接并登录</Button>
+        </form>
+      </div>
+    )
+  }
+
+  const serverChoice = isTauri() && phase !== 'open' && phase !== 'checking' ? (
+    <div className="mt-4 border-t border-outline-variant pt-3 text-center">
+      <p className="break-all text-sm text-on-surface-variant">{endpointBase()}</p>
+      <Button type="button" variant="ghost" disabled={busy || setupBusy} onClick={editServer}>
+        更换服务器
+      </Button>
+    </div>
+  ) : null
+
+  if (phase === 'unavailable') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-surface px-4">
+        <div className={box}>
+          <p role="alert" className="break-words text-on-surface">{error || '认证服务暂时不可用，请重试'}</p>
+          <Button className="mt-4 w-full justify-center" onClick={() => { setError(''); setRetry(n => n + 1) }}>重试</Button>
+          {serverChoice}
+        </div>
+      </div>
+    )
+  }
 
   if (phase === 'checking') {
     return (
@@ -576,6 +669,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <Button type="submit" className="mt-4 w-full justify-center" disabled={setupBusy || !setupIdentity.trim() || !setupPw || !setupConfirm || !setupWorkspace.trim()}>
               {setupBusy ? '创建中…' : '创建并进入'}
             </Button>
+            {serverChoice}
           </form>
         </Card>
       </div>
@@ -615,6 +709,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           <Button type="submit" disabled={busy || !identity.trim() || !password} className="mt-4 w-full justify-center">
             {busy ? '登录中…' : '登录'}
           </Button>
+          {serverChoice}
         </form>
       </div>
     )
@@ -677,6 +772,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               </Button>
             </>
           )}
+          {serverChoice}
         </form>
       </div>
     )

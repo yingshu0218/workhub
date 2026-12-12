@@ -63,18 +63,26 @@ function timelineContactPredicate(alias, options, params) {
   params.timelineDirectContact = options.directContactId
   return `(${level} OR ${alias}.localId={:timelineDirectContact})`
 }
-function timelineAssociation(alias, activityId, targetType, [activityEnd, relatedEnd]) {
-  return `${alias}.${activityEnd}Type='activities' AND ${alias}.${activityEnd}Id=${activityId}
-    AND ${alias}.${relatedEnd}Type='${targetType}' AND ${alias}.kind='related' AND ${alias}.deleted=0`
+function timelineAssociation(alias, targetType, [activityEnd, relatedEnd]) {
+  return `${alias}.${activityEnd}Type='activities' AND ${alias}.${relatedEnd}Type='${targetType}'
+    AND ${alias}.kind='related' AND ${alias}.deleted=0`
 }
 function timelineParticipation(activityId, options, params, columns = '1') {
   const visibility = timelineContactPredicate('contact', options, params)
   if (options.contactId) params.timelineContact = options.contactId
-  // 旧工具允许反向创建 related。分开查询使 SQLite 两个方向分别使用端点索引，避免相关子查询扫描全部边。
-  return TIMELINE_ENDPOINTS.map(direction => `SELECT ${columns}
-    FROM links AS participation JOIN customers AS contact ON contact.localId=participation.${direction[1]}Id
-    WHERE ${timelineAssociation('participation', activityId, 'customers', direction)} AND contact.deleted=0
-      AND ${visibility}${options.contactId ? ' AND contact.localId={:timelineContact}' : ''}`).join(' UNION ALL ')
+  // 指定联系人时先按该端点取活动集。逐活动做相关查询会在大批量导入后退化为反复扫描全表。
+  // 无筛选和同页参与者投影仍由活动端定位。两端方向与索引名都来自固定常量。
+  return TIMELINE_ENDPOINTS.map(direction => {
+    const [activityEnd, relatedEnd] = direction
+    const activity = `participation.${activityEnd}Id`
+    const customer = `participation.${relatedEnd}Id`
+    const endpoint = options.contactId ? relatedEnd : activityEnd
+    return `SELECT ${options.contactId ? activity : columns}
+      FROM links AS participation INDEXED BY idx_links_${endpoint}
+      JOIN customers AS contact INDEXED BY idx_customers_localId ON contact.localId=${customer}
+      WHERE ${timelineAssociation('participation', 'customers', direction)} AND contact.deleted=0
+        AND ${visibility} AND ${options.contactId ? customer + '={:timelineContact}' : activity + '=' + activityId}`
+  }).join(' UNION ALL ')
 }
 exports.scoped=e=>{try{const h=host($app,e),d=e.requestInfo().body
   const noteMembershipRead=d.table==='links'&&h.principal.clientId!=='owner'&&h.principal.capabilities.includes('note:read')&&noteFolderMembershipScope(d.scope)
@@ -108,12 +116,14 @@ function host(app,e){
     if(q.q){const fields=table==='activities'?['title','summary']:table==='transactions'?['summary']:table==='todos'?['title']:['name'];terms.push('('+fields.map(field=>q.projection?'instr(lower('+field+'),lower({:q}))>0':field+'~{:q}').join(' || ')+')');params.q=q.q}
     // 第三个参数由拥有者时间线内部传入，外部 scoped 读不能指定关联或可见性条件。
     if (timeline && table === 'activities') {
-      terms.push('EXISTS (' + timelineParticipation('activities.localId', timeline, params) + ')')
+      const participation = timelineParticipation('activities.localId', timeline, params)
+      terms.push((timeline.contactId ? 'activities.localId IN (' : 'EXISTS (') + participation + ')')
       if (timeline.topicId) {
         params.timelineTopic = timeline.topicId
-        const linked = TIMELINE_ENDPOINTS.map(direction => `SELECT 1 FROM links AS topic
-          WHERE ${timelineAssociation('topic', 'activities.localId', 'projects', direction)} AND topic.${direction[1]}Id={:timelineTopic}`)
-        terms.push('EXISTS (' + linked.join(' UNION ALL ') + ')')
+        const linked = TIMELINE_ENDPOINTS.map(direction => `SELECT topic.${direction[0]}Id
+          FROM links AS topic INDEXED BY idx_links_${direction[1]}
+          WHERE ${timelineAssociation('topic', 'projects', direction)} AND topic.${direction[1]}Id={:timelineTopic}`)
+        terms.push('activities.localId IN (' + linked.join(' UNION ALL ') + ')')
       }
     }
     if (timeline && table === 'customers') terms.push(timelineContactPredicate('customers', timeline, params))
@@ -365,10 +375,8 @@ exports.query=e=>{
         result=envelope(rows.map(r=>core.projectRecord(h,'todos',r)),offset+rows.length<totalMatched,{totalMatched});return
       }
       if(name==='query_finance'){
-        const selection=core.financeSelection(h,d),groups=h.select('transactions',{...selection,projection:'totals',limit:4}),totals={};let count=0
-        for(const group of groups){if(!Number.isSafeInteger(group.incomeMinor)||!Number.isSafeInteger(group.expenseMinor))throw new Error('MONEY_RANGE: 汇总超出安全整数范围');const validated=core.financeTotals([{id:group.currency+':income',currency:group.currency,type:'income',amountMinor:group.incomeMinor},{id:group.currency+':expense',currency:group.currency,type:'expense',amountMinor:group.expenseMinor}]);totals[group.currency]={...validated[group.currency],count:group.count};count+=group.count}
-        if(count>20000)throw new Error('LIMIT_EXCEEDED: 请缩小财务范围')
-        const rows=h.select('transactions',{...selection,limit,offset});result=envelope(rows.map(r=>core.projectRecord(h,'transactions',r)),count>offset+limit,{totalMatched:count,totals,amountUnit:'minor',reconciliation:d.status || 'all'});return
+        const selection=core.financeSelection(h,d),summary=core.financeSummary(h,selection)
+        const rows=h.select('transactions',{...selection,limit,offset});result=envelope(rows.map(r=>core.projectRecord(h,'transactions',r)),summary.totalMatched>offset+limit,{...summary,amountUnit:'minor',reconciliation:d.status || 'all'});return
       }
       if(name==='get_contact_context'){
         if(!h.can('customers'))throw new Error('FORBIDDEN: customers')
@@ -380,9 +388,11 @@ exports.query=e=>{
           const activities=h.can('activities')?core.eventFeed(h,{contactId:d.id,sourceType:'activity'},11):[]
           recent={items:activities.slice(0,10),truncated:activities.length>10}
         }
-        const tasks=h.can('todos')?core.taskRows(h,{contactId:d.id}):[]
-        const finance=h.can('transactions')?core.financeRows(h,{contactId:d.id,from:d.from,to:d.to}):null
-        result=envelope([core.projectRecord(h,'customers',contact)],false,{recent,commitments:{items:tasks.slice(0,10).map(r=>core.projectRecord(h,'todos',r)),truncated:tasks.length>10},finance:finance?{totals:core.financeTotals(finance),totalMatched:finance.length,scope:{contactId:d.id,from:d.from || null,to:d.to || null}}:{restricted:true}});return
+        // 联系人摘要只展示 10 项，多读一项判断是否截断。
+        const tasks=h.can('todos')?h.select('todos',{...core.taskSelection(h,{contactId:d.id}),limit:11}):[]
+        const scope={contactId:d.id,from:d.from??null,to:d.to??null,timeZone:d.timeZone}
+        const finance=h.can('transactions')?{...core.financeSummary(h,core.financeSelection(h,scope)),scope}:{restricted:true}
+        result=envelope([core.projectRecord(h,'customers',contact)],false,{recent,commitments:{items:tasks.slice(0,10).map(r=>core.projectRecord(h,'todos',r)),truncated:tasks.length>10},finance});return
       }
       if(name==='get_operation' || name==='list_operations'){
         if(!h.can('operation'))throw new Error('FORBIDDEN: operation')

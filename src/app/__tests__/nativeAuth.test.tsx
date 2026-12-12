@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import 'fake-indexeddb/auto'
 vi.mock('@/platform/env', () => ({ isServerFirstWeb: () => true, isTauri: () => true }))
 import { AuthGate } from '../AuthGate'
@@ -106,4 +106,65 @@ it('原生端未填写站点地址时不发任何请求、也不展示登录表�
   fireEvent.click(screen.getByRole('button', { name: '连接并登录' }))
   expect(await screen.findByLabelText('用户名或邮箱')).toBeTruthy()
   expect(fetchFn).toHaveBeenCalled()
+})
+
+it('不可达地址重启后能改回正确站点，原站凭据不跟随切换', async () => {
+  setEndpoint('https://old.example.test')
+  saveAuthSession('old-session', 'old-owner', 'old-owner')
+  const requests = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith('https://old.example.test/')) throw new Error('暂时不可达')
+    if (new Headers(init?.headers).get('authorization')) throw new Error('旧站凭据被转发')
+    if (url.endsWith('/setup/status')) return Response.json({ needsSetup: false })
+    if (url.endsWith('/relay/auth-status')) return Response.json({ enabled: true, initialized: true })
+    throw new Error('unexpected ' + url)
+  })
+  vi.stubGlobal('fetch', requests)
+  const gate = <AuthGate>private</AuthGate>
+  const first = render(gate)
+  await screen.findByText('暂时不可达')
+  first.unmount()
+  render(gate)
+  fireEvent.click(await screen.findByRole('button', { name: '更换服务器' }))
+  const field = screen.getByLabelText('VPS HTTPS 地址') as HTMLInputElement
+  expect(field.value).toBe('https://old.example.test')
+  fireEvent.change(field, { target: { value: 'https://new.example.test' } })
+  fireEvent.click(screen.getByRole('button', { name: '连接并登录' }))
+  const identity = await screen.findByLabelText('用户名或邮箱')
+  expect(requests.mock.calls.filter(([url]) => url.endsWith('new.example.test/setup/status'))).toHaveLength(1)
+  expect(clientSession()).toBeUndefined()
+  expect(screen.queryByText('private')).toBeNull()
+  fireEvent.change(identity, { target: { value: 'unsent' } })
+  fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'unsent' } })
+  fireEvent.click(screen.getByRole('button', { name: '更换服务器' }))
+  fireEvent.change(screen.getByLabelText('VPS HTTPS 地址'), { target: { value: 'https://other.example.test' } })
+  fireEvent.click(screen.getByRole('button', { name: '连接并登录' }))
+  expect((await screen.findByLabelText('用户名或邮箱') as HTMLInputElement).value).toBe('')
+  expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('')
+})
+
+it('同步鉴权失败后保持私人页面关闭，手动重试只验证一次', async () => {
+  setEndpoint('https://vps.example.test')
+  saveAuthSession('test-session', 'owner', 'native-owner')
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('/setup/status')) return Response.json({ needsSetup: false })
+    if (url.endsWith('/relay/auth-status')) return Response.json({ enabled: true, initialized: true })
+    if (url.endsWith('/auth-refresh')) return Response.json({ token: 'updated-session' })
+    if (url.endsWith('/client-state')) return Response.json({
+      owner: 'native-owner', generation: 'native-generation', schema: 6, syncProtocol: 1,
+    })
+    throw new Error('unexpected ' + url)
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<AuthGate>private</AuthGate>)
+  await screen.findByText('private')
+  fetcher.mockClear()
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('workhub:auth-fault', { detail: { status: 500 } }))
+  })
+  expect(screen.queryByText('private')).toBeNull()
+  expect(clientSession()).toBeUndefined()
+  expect(fetcher).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await screen.findByText('private')
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/setup/status'))).toHaveLength(1)
 })

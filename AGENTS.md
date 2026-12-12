@@ -65,7 +65,8 @@ npm run lint           # eslint src
 npm run gen:skills     # 从 skillSource.ts 重新生成 docs/skills/*（自动生成物，勿手改）
 npm run agent:setup    # 一键把本项目接入本机已有的 Agent 工具（见 §8）
 npm run serve          # 生产形态：同进程托管 dist + relay（同源 wss）
-PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅合成隔离库
+PB_BIN=/path/to/pocketbase npm run test:clients  # 构建双缓存测试，仅合成隔离库
+PB_BIN=/path/to/pocketbase npm run check:release # 0.40.2 + python3，构建并跑全套隔离协议验证
 ```
 
 ## 6. 硬性工程纪律（都是踩过坑换来的，不要绕过）
@@ -115,7 +116,7 @@ PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅
 
 ## 8. 接入 Agent（本项目自带的桥）
 
-静态目录有 **50 个业务工具**（2026-12-08 复核，`node scripts/gen-skills.mjs` 重新生成后与仓库零差异），schema 以 `src/agent/skillSource.ts` 为准。relay 另**无条件**注入内置的 `confirm_preview`（票据只能由 relay 签发），故 `tools/list` 上限 **51 项**。独立接入按本次凭据与部署域过滤，现行全域凭据可见 48 项（含 `confirm_preview`），另有历史 `habit:read` 时 49 项，仅 `todo:read` 时 5 项。独立凭据建联用 `link_link`，旧 `crm_addRelation` 仍接受原契约调用。六种 `preview_*` 统一使用 `commit_operation` 提交。
+业务目录由 `src/agent/skillSource.ts` 生成，共 50 项。独立接入先按当前凭据和部署域过滤，全域默认展示 20 项。需要单独创建笔记、待办、查询账本或直接建联时，如缺少工具，可向 `tools/list` 传 `params._meta = {"workhub/catalog":"full"}` 或在 MCP 地址末尾加 `?catalog=full` 后重连。完整全域清单有 48 项，另有历史 `habit:read` 时 49 项。只读待办仍为 5 项。独立接入仅在有中高风险操作时由 relay 加入 `confirm_preview`。共享兼容桥上限 51 项。独立建联用 `link_link`，旧 `crm_addRelation` 保留原契约。六种 `preview_*` 统一使用 `commit_operation`。
 远程 Agent 直连 `https://<站点>/relay/mcp`，标准 MCP over HTTP、`Authorization: Bearer <独立凭据>`；不需要仓库、本机进程或在线网页。
 
 - 主路径：拥有者登录 → 设置「Agent 接入」→ 按客户端名称生成限时、一次性的配对码。可把短码交给预期接入的 Agent 兑换；服务端只存配对码和长期凭据的散列，凭据可按接入名称单独撤销，恢复世代也会使旧凭据失效。
@@ -131,7 +132,7 @@ PB_BIN=<0.40.2> npm run test:clients  # 显式构建双缓存进程harness，仅
 安全边界：凭据鉴权 · 能力白名单 · 中风险一次性票据绑定客户端、requestId、generation、参数及具体计划指纹 · relay不import业务代码 · 数据仅自托管，MCP只返回授权投影。
 客户端跨表镜像接口只给拥有者，不能用Agent有限凭据下载全库。正文/来源/历史显式有界续读；永久清理后旧查询缓存、旧回执与修复快照都不能复活资料。
 
-协议详见 [事件协议](docs/个人助手事件协议-20261111.md)、[客户端协议](docs/个人助手客户端协议-20261112.md)。Android仅未来接线与自动分支验证，未新增APK或真机验收；历史包不代表支持本协议。
+协议详见 [事件协议](docs/个人助手事件协议-20261111.md)、[客户端协议](docs/个人助手客户端协议-20261112.md)。2026-12-08 已构建 Android arm64 包。构建结果与真机验收分别记录，当前候选未做真机验收。
 
 ## 9. 禁区
 

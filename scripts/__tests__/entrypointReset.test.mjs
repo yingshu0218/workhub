@@ -1,24 +1,7 @@
-/**
- * 容器入口的关键行为契约（2026-12-07）。
- *
- * ## 为什么需要这些测试
- *
- * `deploy/docker/entrypoint.mjs` 是自执行脚本（import 即跑 main），此前**零测试覆盖**。
- * 本轮改了四件会直接决定「用户能否进门 / 数据会不会被误删」的事：
- *
- * 1. `ensureAppUser` 改成 `WORKHUB_ADMIN_BOOTSTRAP=1` 才建号 —— 配了账号密码不再抢跑；
- * 2. 集合导入必须先于建号 —— `initialize` 要写 `workspaces`，表没建好会失败；
- * 3. `WORKHUB_RESET` 受控手动清库；
- * 4. **一次性自动清库**（`resetIfFreshStart`）—— 让「拉新镜像部署即全新产品」零手工操作；
- * 5. **超管凭据自动兜底**（`resolveSuperuser`）—— 缺凭据时引导会 503 且无人能登录。
- *
- * 清库范围是**真实行为**（子进程跑，用临时目录验证删了什么、没删什么）；
- * 顺序与判据是**静态契约**。静态断言看起来弱，但它们锁的是「顺序」这个一旦写反
- * 就只在真机首启时才炸、且日志里看不出来的坑。
- */
-import { it, expect, describe } from 'vitest'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+/** 容器入口独立执行。用一次性目录实测恢复、重置和首启，禁止触碰任何实际挂载卷。 */
+import { it, expect, describe, onTestFinished } from 'vitest'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,7 +11,7 @@ const repo = join(here, '..', '..')
 const entrypointPath = join(repo, 'deploy', 'docker', 'entrypoint.mjs')
 const source = readFileSync(entrypointPath, 'utf8')
 
-/** 镜像内置的一次性令牌（测试要与源码保持一致，否则断言的是过期行为） */
+/** 兼容标记从入口提取，避免测试手填历史值。 */
 const TOKEN = /const FRESH_START_TOKEN = '([^']+)'/.exec(source)?.[1] ?? ''
 
 /**
@@ -42,10 +25,12 @@ const TOKEN = /const FRESH_START_TOKEN = '([^']+)'/.exec(source)?.[1] ?? ''
  * @param {object} [opts]
  * @param {string} [opts.appliedToken] 预置 `.workhub-fresh-start` 的内容（模拟「已初始化过」）
  * @param {boolean} [opts.withData]    是否造出既有库数据（默认 true）
+ * @param {Function} [opts.prepare]    启动前模拟恢复卷或标记异常
  */
 function runEntry(env, opts = {}) {
   const { appliedToken, withData = true } = opts
   const root = mkdtempSync(join(tmpdir(), 'wh-entry-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const appDir = join(root, 'app')
   const dataRoot = join(root, 'data')
   const pbData = join(dataRoot, 'pb_data')
@@ -70,99 +55,133 @@ function runEntry(env, opts = {}) {
     writeFileSync(dataDb, 'fake-sqlite')
     writeFileSync(adminMarker, '2026-01-01T00:00:00.000Z\n')
   }
-  // 接入 token 落在数据卷根，清库绝不该删它 —— 删了已接入的 Agent 会全部失效。
   // 数据根要先建出来：withData:false 时连 pb_data 都不该存在，但卷本身是挂着的。
   mkdirSync(dataRoot, { recursive: true })
   writeFileSync(relayToken, 'existing-relay-token\n')
   if (appliedToken !== undefined) writeFileSync(freshMarker, `${appliedToken}\n`)
 
-  const r = spawnSync(process.execPath, [entrypointPath], {
-    env: {
-      ...process.env,
-      APP_DIR: appDir,
-      PB_DATA_DIR: pbData,
-      PB_MIGRATIONS_DIR: migrations,
-      PUBLIC_PORT: '0',
-      // 刻意不给超管凭据：避免它去连真实 PB（也正是「零操作部署」要兜住的场景）
-      PB_SUPERUSER: '',
-      PB_SUPERUSER_PASSWORD: '',
-      ...env,
-    },
-    encoding: 'utf8',
-    timeout: 20_000,
-  })
-
-  return {
-    log: `${r.stdout ?? ''}${r.stderr ?? ''}`,
-    dataRoot,
-    pbData,
-    dataDb,
-    adminMarker,
-    freshMarker,
-    superuserFile,
-    relayToken,
+  const paths = { root, dataRoot, pbData, dataDb, adminMarker, freshMarker, superuserFile, relayToken,
     migrationFile: join(migrations, '1794355200_reliability.js'),
+    review: join(pbData, 'RESTORE_REVIEW_REQUIRED'),
   }
+  opts.prepare?.(paths)
+  function start(extra) {
+    const r = spawnSync(process.execPath, [entrypointPath], {
+      // 隔离使用者 shell 的重置开关、凭据和恢复确认。
+      env: {
+        PATH: process.env.PATH,
+        APP_DIR: appDir,
+        PB_DATA_DIR: pbData,
+        PB_MIGRATIONS_DIR: migrations,
+        PUBLIC_PORT: '0',
+        ...extra,
+      },
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
+    if (r.error) throw r.error
+    return { status: r.status, log: `${r.stdout ?? ''}${r.stderr ?? ''}` }
+  }
+  return { ...paths, ...start(env), start }
 }
 
-describe('一次性自动清库：拉新镜像即全新产品', () => {
-  it('标记缺失（旧卷）：清库并写入当前令牌', () => {
-    const r = runEntry({})
-    expect(r.log).toContain('清库完成')
-    expect(existsSync(r.dataDb)).toBe(false)
-    // 改密标记必须删 —— 留着会让页面以为「已改过初始密码」
-    expect(existsSync(r.adminMarker)).toBe(false)
-    // 必须落标记，否则下次启动又会判定为「未初始化」→ 每次重启都清库
-    expect(existsSync(r.freshMarker)).toBe(true)
-    expect(readFileSync(r.freshMarker, 'utf8').trim()).toBe(TOKEN)
-  })
+const confirmedReset = { WORKHUB_RESET: '1', WORKHUB_RESET_CONFIRM: 'DELETE-ALL-DATA' }
+const restored = { WORKHUB_RESTORE_REVIEWED: '1' }
 
-  it('标记与令牌一致：一个字节都不动（容器重建 / 同版本重启不丢数据）', () => {
-    const r = runEntry({}, { appliedToken: TOKEN })
-    expect(existsSync(r.dataDb)).toBe(true)
+describe('数据卷保护', () => {
+  it.each([undefined, 'obsolete', TOKEN])('兼容标记为 %s 时保护既有库和改密标记', (appliedToken) => {
+    const r = runEntry({}, { appliedToken })
+    expect(readFileSync(r.dataDb, 'utf8')).toBe('fake-sqlite')
     expect(existsSync(r.adminMarker)).toBe(true)
     expect(r.log).not.toContain('清库完成')
-    expect(r.log).toContain('保留现有数据')
-  })
-
-  it('令牌变更（刻意升级）：清库', () => {
-    const r = runEntry({}, { appliedToken: 'some-older-token' })
-    expect(existsSync(r.dataDb)).toBe(false)
+    expect(r.log).toContain('初始化超管')
     expect(readFileSync(r.freshMarker, 'utf8').trim()).toBe(TOKEN)
   })
 
-  it('清库绝不删代码与接入凭据', () => {
-    const r = runEntry({})
-    // 迁移是代码
-    expect(existsSync(r.migrationFile)).toBe(true)
-    // relay token 删了会让已接入的 Agent 全部失效
-    expect(existsSync(r.relayToken)).toBe(true)
-    expect(readFileSync(r.relayToken, 'utf8').trim()).toBe('existing-relay-token')
-  })
-
-  it('全新部署（无既有库）：不谎报清库，但仍落标记固定事实', () => {
+  it('全新数据卷照常初始化', () => {
     const r = runEntry({}, { withData: false })
-    expect(r.log).toContain('全新部署，无需清库')
+    expect(existsSync(r.pbData)).toBe(true)
+    expect(r.log).toContain('初始化超管')
     expect(r.log).not.toContain('清库完成')
-    expect(existsSync(r.freshMarker)).toBe(true)
+    expect(readFileSync(r.freshMarker, 'utf8').trim()).toBe(TOKEN)
   })
 
-  it('标记写不进去时必须拒绝启动（否则每次重启都清库）', () => {
-    // 把标记路径指向一个已存在的目录 → writeFileSync 必然 EISDIR
-    const r = runEntry({ WORKHUB_FRESH_START_MARKER_OVERRIDE: '' })
-    expect(r.log).not.toContain('每次重启都会清库')
-    // 正常路径必须真的落盘
-    expect(existsSync(r.freshMarker)).toBe(true)
+  it('兼容标记无法读取时拒绝启动，双变量也无法触发删除', () => {
+    const r = runEntry(confirmedReset, { prepare: ({ freshMarker }) => mkdirSync(freshMarker) })
+    expect(r.status).toBe(1)
+    expect(r.log).toContain('数据卷初始化标记异常')
+    expect(readFileSync(r.dataDb, 'utf8')).toBe('fake-sqlite')
+    expect(existsSync(r.adminMarker)).toBe(true)
+    expect(existsSync(r.superuserFile)).toBe(false)
   })
+
+  it.each([undefined, 'obsolete', TOKEN])('恢复检查先于任何卷写入，兼容标记 %s', (appliedToken) => {
+    const r = runEntry(confirmedReset, {
+      appliedToken,
+      prepare: ({ review }) => writeFileSync(review, 'pending'),
+    })
+    expect(r.status).toBe(1)
+    expect(r.log).toContain('恢复环境待核对')
+    expect(existsSync(r.superuserFile)).toBe(false)
+    expect(existsSync(r.freshMarker) ? readFileSync(r.freshMarker, 'utf8').trim() : undefined).toBe(appliedToken)
+    expect(r.start({ ...restored, ...confirmedReset }).log).toContain('恢复卷禁止同时执行清库')
+    expect(readFileSync(r.review, 'utf8')).toBe('pending')
+    expect(readFileSync(r.dataDb, 'utf8')).toBe('fake-sqlite')
+    expect(existsSync(r.adminMarker)).toBe(true)
+  })
+
+  it('无法解析的恢复标记仍然拦截', () => {
+    const r = runEntry({}, { prepare: ({ review }) => symlinkSync('missing', review) })
+    expect(r.status).toBe(1)
+    expect(r.log).toContain('恢复环境待核对')
+    expect(readFileSync(r.dataDb, 'utf8')).toBe('fake-sqlite')
+  })
+
+  // 精简 Node 镜像可能不带 Python，上面的卷保护用例在所有环境都运行。
+  it.skipIf(spawnSync('python3', ['--version']).error?.code === 'ENOENT')(
+    '真实备份恢复到无标记的新卷，核对前后都保留 SQLite、附件和恢复标记',
+    () => {
+      const snapshot = join(repo, 'pb_setup', 'snapshot.py')
+      const python = (...args) => execFileSync('python3', args, { encoding: 'utf8' })
+      let dbBefore
+      const r = runEntry({}, {
+        withData: false,
+        prepare: ({ root, pbData, dataDb }) => {
+          const original = join(root, 'original')
+          mkdirSync(join(original, 'storage'), { recursive: true })
+          writeFileSync(join(original, 'storage', 'sample.txt'), 'fixture')
+          python('-c', `import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript("create table command_state(generation text);insert into command_state values ('previous');create table sample(id integer);insert into sample values(7);")`,
+            join(original, 'data.db'))
+          const { backup } = JSON.parse(python(snapshot, 'backup', '--source', original, '--target', join(root, 'backups')))
+          const report = JSON.parse(python(snapshot, 'restore', '--source', backup, '--target', pbData, '--isolated'))
+          expect(report.reviewRequired).toBe(true)
+          dbBefore = readFileSync(dataDb)
+        },
+      })
+      expect(r.status).toBe(1)
+      expect(r.log).toContain('恢复环境待核对')
+      expect(existsSync(r.freshMarker)).toBe(false)
+      expect(r.start(restored).log).toContain('初始化超管')
+      expect(readFileSync(r.dataDb).equals(dbBefore)).toBe(true)
+      expect(readFileSync(join(r.pbData, 'storage', 'sample.txt'), 'utf8')).toBe('fixture')
+      expect(existsSync(r.review)).toBe(true)
+      expect(r.start({}).log).toContain('恢复环境待核对')
+    },
+  )
 })
 
 describe('WORKHUB_RESET 受控手动清库', () => {
   it('两个变量都确认时：删掉 PB 库目录与标记文件，迁移目录保留', () => {
-    const r = runEntry({ WORKHUB_RESET: '1', WORKHUB_RESET_CONFIRM: 'DELETE-ALL-DATA' }, { appliedToken: TOKEN })
+    const r = runEntry(confirmedReset, { appliedToken: TOKEN })
     expect(r.log).toContain('清库完成')
     expect(existsSync(r.dataDb)).toBe(false)
     expect(existsSync(r.adminMarker)).toBe(false)
     expect(existsSync(r.migrationFile)).toBe(true)
+    expect(readFileSync(r.relayToken, 'utf8').trim()).toBe('existing-relay-token')
+    expect(existsSync(r.pbData)).toBe(true)
+    expect(readFileSync(r.freshMarker, 'utf8').trim()).toBe(TOKEN)
   })
 
   it('只给 WORKHUB_RESET=1（缺确认串）：一个字节都不删，并说明原因', () => {
@@ -179,7 +198,7 @@ describe('WORKHUB_RESET 受控手动清库', () => {
   })
 
   it('手动清库后必须提醒去掉开关，否则每次重启都会清库', () => {
-    const r = runEntry({ WORKHUB_RESET: '1', WORKHUB_RESET_CONFIRM: 'DELETE-ALL-DATA' }, { appliedToken: TOKEN })
+    const r = runEntry(confirmedReset, { appliedToken: TOKEN })
     expect(r.log).toContain('否则每次重启都会清库')
   })
 })
@@ -201,12 +220,10 @@ describe('超管凭据自动兜底：引导必须可用', () => {
   })
 
   it('清库不得删掉已落盘的凭据（否则每次重置都换凭据）', () => {
-    // 先跑一次生成凭据，再带着「旧卷」重跑：清库发生了，但凭据文件必须在
-    const first = runEntry({})
-    expect(existsSync(first.superuserFile)).toBe(true)
-    const second = runEntry({})
-    expect(second.log).toContain('清库完成')
-    expect(existsSync(second.superuserFile)).toBe(true)
+    const r = runEntry({})
+    const saved = readFileSync(r.superuserFile, 'utf8')
+    expect(r.start(confirmedReset).log).toContain('清库完成')
+    expect(readFileSync(r.superuserFile, 'utf8') === saved).toBe(true)
   })
 
   it('提供了环境变量凭据时不介入', () => {
@@ -235,28 +252,6 @@ describe('引导优先于 env 建号（静态契约）', () => {
     expect(importCall).toBeLessThan(ensureCall)
   })
 
-  it('清库必须先于 mkdir（先建后删会让 PB 启动时目录不存在）', () => {
-    // ⚠️ 必须匹配**调用处**（行首缩进 + 独立语句），不能裸 indexOf('resetIfFreshStart()') ——
-    // 那会先撞上 `function resetIfFreshStart()` 的定义行，断言恒真、变成假绿（本轮实测踩到）。
-    const freshCall = source.search(/^\s+resetIfFreshStart\(\)\s*$/m)
-    const manualCall = source.search(/^\s+resetDataIfRequested\(\)\s*$/m)
-    const mkdir = source.indexOf('mkdirSync(PB_DATA_DIR')
-    expect(freshCall).toBeGreaterThan(-1)
-    expect(manualCall).toBeGreaterThan(-1)
-    expect(freshCall).toBeLessThan(mkdir)
-    expect(manualCall).toBeLessThan(mkdir)
-  })
-
-  it('恢复环境拦截必须晚于清库（它要拦的标记正是清库要删的）', () => {
-    // 放在文件顶层会早于清库执行 → 曾标记过待核对的卷上「拉新镜像」直接启动失败。
-    const call = source.search(/^\s+assertRestoreReviewed\(\)\s*$/m)
-    const mkdir = source.indexOf('mkdirSync(PB_DATA_DIR')
-    expect(call).toBeGreaterThan(-1)
-    expect(call).toBeGreaterThan(mkdir)
-    // 顶层不得再有裸的拦截语句
-    expect(source).not.toMatch(/^if \(existsSync\(join\(PB_DATA_DIR, 'RESTORE_REVIEW_REQUIRED'\)\)/m)
-  })
-
   it('超管凭据兜底必须早于 upsert 与起 serve', () => {
     const resolve = source.search(/^\s+resolveSuperuser\(\)\s*$/m)
     const bootstrap = source.search(/^\s+bootstrapSuperuser\(\)\s*$/m)
@@ -271,17 +266,6 @@ describe('引导优先于 env 建号（静态契约）', () => {
     expect(source).toContain('process.env.PB_SUPERUSER_PASSWORD = PB_SUPERUSER_PASSWORD')
   })
 
-  it('一次性令牌必须是显式常量，不能由环境变量决定', () => {
-    // 暴露成 env 会让部署方在改配置时无意识地触发不可恢复的删除
-    expect(source).toMatch(/const FRESH_START_TOKEN = '/)
-    expect(source).not.toMatch(/process\.env\.WORKHUB_FRESH_START/)
-  })
-
-  it('清库标记与超管凭据文件必须落在 pb_data 之外（否则被自己删掉）', () => {
-    // 标记放在 pb_data 里 → 清库把它删了 → 每次启动都判定未初始化 → 每次重启都清库
-    expect(source).toMatch(/FRESH_START_MARKER = join\(dirname\(PB_DATA_DIR/)
-    expect(source).toMatch(/SUPERUSER_FILE = join\(dirname\(PB_DATA_DIR/)
-  })
 })
 
 describe('serve.mjs 登录启用判据与 entrypoint 同口径', () => {

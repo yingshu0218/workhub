@@ -18,10 +18,12 @@ const base = `http://127.0.0.1:${port}`
 const email = 'fixture@example.test', password = randomBytes(18).toString('hex')
 const hooks = join(root, 'pb_setup/pb_hooks'), migrations = join(root, 'pb_setup/pb_migrations')
 const pbLog = openSync(join(temp, 'pocketbase.log'), 'a')
+// 隔离宿主和执行器使用同一份部署白名单，避免依赖开发机的环境配置。
+const domains = {read:true,fin:true,crm:true,todo:true,link:true}
 let pb
 async function stop() { if (pb && pb.exitCode === null) { pb.kill('SIGTERM'); await once(pb,'exit') } }
 async function boot(dir=data) {
-  pb = spawn(bin, ['serve','--http',`127.0.0.1:${port}`,'--dir',dir,'--hooksDir',hooks,'--migrationsDir',migrations], {stdio:['ignore',pbLog,pbLog]})
+  pb = spawn(bin, ['serve','--http',`127.0.0.1:${port}`,'--dir',dir,'--hooksDir',hooks,'--migrationsDir',migrations], {stdio:['ignore',pbLog,pbLog],env:{...process.env,WORKHUB_AI_DOMAINS:Object.keys(domains).join(',')}})
   for(let i=0;i<100;i++){ if(pb.exitCode!==null) throw new Error('PB 启动失败\n'+readFileSync(join(temp,'pocketbase.log'),'utf8')); try{if((await fetch(base+'/api/health')).ok)return}catch{} await delay(50) }
   throw new Error('PB 启动超时')
 }
@@ -53,7 +55,7 @@ try {
     const owner=(await records('users'))[0]
     token=(await api('/api/collections/users/auth-with-password',{identity:owner.email,password},'')).body.token
     assert.ok(token)
-    assert.notEqual((await api('/api/collections/users/records',{email:'evil@example.test',password,passwordConfirm:password},'')).status,200)
+    assert.equal((await api('/api/collections/users/records',{email:'registration@example.test',password,passwordConfirm:password},'')).status,403)
     generation=(await api('/api/workhub/state')).body.generation;assert.ok(generation)
   })
   const ledger=put('ledgers','test:ledger',{name:'fixture',currency:'CNY',openingBalance:0,closingCycle:'月结',createdAt:1})
@@ -140,7 +142,7 @@ try {
   await test('生产服务端 Agent 与 UI 命令端点同源、稳定 requestId、票据重试',async()=>{
     const {initServerExecutor}=await import(join(root,'dist-server/server-executor.mjs'))
     const owner=(await records('users')).find(u=>u.email.startsWith('owner'))
-    const executor=initServerExecutor({pb:{baseUrl:base,account:owner.email,password},domains:{read:true,fin:true,crm:true,todo:true,link:true}})
+    const executor=initServerExecutor({pb:{baseUrl:base,account:owner.email,password},domains})
     const legacyWrite=await executor.callTool('todo_createTodo',{title:'缺少原世代的旧请求'});assert.equal(legacyWrite.ok,false);assert.match(legacyWrite.error,/REQUEST_CONTEXT_REQUIRED/)
     const defaultLedger=await executor.callTool('fin_createLedger',{name:'真实默认账本',currency:'CNY',openingBalance:0,closingCycle:'不封账',isDefault:true},{requestId:'agent_default_ledger',generation});assert.equal(defaultLedger.ok,true,JSON.stringify(defaultLedger));assert.equal((await records('ledgers')).find(r=>r.localId===defaultLedger.data.ledgerId).isDefault,true)
     const input={summary:'真实 Agent',amount:3.14,type:'income',ledgerId:ledger.id,customerIds:[c1.id,c2.id]}

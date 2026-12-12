@@ -27,12 +27,13 @@
  *   PB_SUPERUSER_PASSWORD  超管密码（≥8 位）
  *   PB_IMPORT_COLLECTIONS  设为 "1" 时，**仅在库内还没有任何集合**时导入下面这份 schema
  *   PB_COLLECTIONS         collections.json 路径（默认 /app/pb_setup/collections.json）
+ *   WORKHUB_RESTORE_REVIEWED  仅在隔离恢复核对完成后显式允许带标记的库启动
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { applyClientCors } from '../../scripts/client-cors.mjs'
 import { forwardHeaders } from './proxy-headers.mjs'
 import { createServer, request as httpRequest } from 'node:http'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 
@@ -64,54 +65,40 @@ let PB_SUPERUSER_PASSWORD = process.env.PB_SUPERUSER_PASSWORD || ''
 const PB_IMPORT_COLLECTIONS = process.env.PB_IMPORT_COLLECTIONS === '1'
 const PB_COLLECTIONS = process.env.PB_COLLECTIONS || '/app/pb_setup/collections.json'
 
-/**
- * 一次性「全新起步」令牌（2026-12-07）。
- *
- * ## 为什么需要它
- *
- * 用户要的是「拉新镜像部署后就是一个全新产品」，且**不做任何手工操作** ——
- * 不改 compose、不删数据卷、不加环境变量。那就不能靠 `WORKHUB_RESET` 开关
- * （它要求手工改配置），只能由镜像自己判断「这个卷上的数据是旧的，该重置了」。
- *
- * 判据就是这个令牌：数据卷里存着**上一次已生效过的令牌**。启动时比对 ——
- * 令牌一致说明这个卷已经按当前口径初始化过，一个字节都不动；不一致（或没有标记）
- * 说明它是旧版本留下的卷，清库一次并写入当前令牌。
- *
- * ## 为什么是「一次性」而不是「每次启动都清」
- *
- * 每次启动都清库 = 每次重启都丢数据，那是灾难。写入标记让清库只发生一次，
- * 之后容器重建、镜像升级、`docker compose up -d` 都不会再动数据。
- *
- * ## 什么时候该改这个常量
- *
- * **只有当你确实想让所有现存部署清库重走引导时才改**。改一个字符就会让
- * 下一个拉取镜像的实例清空全部业务数据。它刻意不暴露成环境变量 ——
- * 部署方改配置时不该有能力在不知情的情况下触发不可恢复的删除。
- */
+// 兼容旧镜像的卷标记。隔离恢复只带回 pb_data，卷根标记缺失或不同都不能证明库可丢弃。
 const FRESH_START_TOKEN = '2026-11-18-onboarding-v1'
 
-/**
- * 「已按哪个令牌初始化过」的标记文件。
- *
- * 放在 `dirname(PB_DATA_DIR)`（数据卷根）而不是 `PB_DATA_DIR` 里：
- * 清库要删的正是 `PB_DATA_DIR`，标记放里面会被自己删掉，导致每次启动都判定为「未初始化」。
- */
-const FRESH_START_MARKER = join(dirname(PB_DATA_DIR.replace(/\/+$/, '')), '.workhub-fresh-start')
+const DATA_ROOT = dirname(PB_DATA_DIR.replace(/\/+$/, ''))
+const FRESH_START_MARKER = join(DATA_ROOT, '.workhub-fresh-start')
+const SUPERUSER_FILE = join(DATA_ROOT, '.workhub-superuser')
 
-/** 超管凭据的落盘位置。同样必须在清库范围之外，否则清库后引导会拿到新凭据。 */
-const SUPERUSER_FILE = join(dirname(PB_DATA_DIR.replace(/\/+$/, '')), '.workhub-superuser')
-
-/**
- * 恢复环境待核对的拦截。
- *
- * ⚠️ **不能在文件顶层做**：那样它会早于清库执行，而清库正是要删掉这个标记。
- * 顶层检查会让「拉新镜像即全新产品」在曾标记过待核对的卷上直接启动失败。
- * 所以它必须排在清库之后 —— 见 main()。
- */
 function assertRestoreReviewed() {
-  if (existsSync(join(PB_DATA_DIR, 'RESTORE_REVIEW_REQUIRED')) && process.env.WORKHUB_RESTORE_REVIEWED !== '1') {
+  // 仅允许标记确实不存在。权限错误要中止启动，失效的符号链接也必须视为待核对。
+  if (!lstatSync(join(PB_DATA_DIR, 'RESTORE_REVIEW_REQUIRED'), { throwIfNoEntry: false })) return
+  if (process.env.WORKHUB_RESTORE_REVIEWED !== '1') {
     throw new Error('恢复环境待核对，禁止开放访问')
   }
+  if (process.env.WORKHUB_RESET === '1') {
+    throw new Error('恢复卷禁止同时执行清库，请先核对启动配置')
+  }
+}
+
+function ensureVolumeMarker() {
+  const marker = lstatSync(FRESH_START_MARKER, { throwIfNoEntry: false })
+  if (marker) {
+    if (!marker.isFile()) throw new Error('数据卷初始化标记异常，拒绝启动')
+    if (readFileSync(FRESH_START_MARKER, 'utf8').trim() === FRESH_START_TOKEN) return
+  }
+  // 旧镜像回滚时还会检查该标记。原子替换避免中断后留下半个标记或截断硬链接指向的数据。
+  mkdirSync(DATA_ROOT, { recursive: true })
+  const pending = FRESH_START_MARKER + '.' + randomBytes(8).toString('hex')
+  try {
+    writeFileSync(pending, FRESH_START_TOKEN + '\n', { mode: 0o600, flag: 'wx' })
+    renameSync(pending, FRESH_START_MARKER)
+  } finally {
+    rmSync(pending, { force: true })
+  }
+  log('已更新数据卷兼容标记，保留现有业务数据')
 }
 
 const WEB_TARGET = { host: WEB_HOST, port: WEB_PORT, preserveHost: true }
@@ -144,100 +131,7 @@ function startChild(name, cmd, args, env) {
   return child
 }
 
-/**
- * 实际执行清库。只删「数据」，不碰代码与接入凭据。
- *
- * @param {string} reason 写进日志的原因，便于区分「一次性自动」与「手动开关」
- */
-function wipeData(reason) {
-  // 标记文件与 pb_data 同级（serve.mjs: dataDir = dirname(PB_DATA_DIR)）
-  const dataRoot = PB_DATA_DIR.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/'
-  const markers = [join(dataRoot, '.admin-initialized')]
-
-  log(`🗑️ ${reason}：开始清空业务数据（不可恢复）…`)
-  if (existsSync(PB_DATA_DIR)) {
-    rmSync(PB_DATA_DIR, { recursive: true, force: true })
-    log(`🗑️ 已删除 PB 库目录：${PB_DATA_DIR}`)
-  } else {
-    log(`🗑️ PB 库目录不存在（${PB_DATA_DIR}），跳过`)
-  }
-  for (const marker of markers) {
-    if (existsSync(marker)) {
-      rmSync(marker, { force: true })
-      log(`🗑️ 已删除标记文件：${marker}`)
-    }
-  }
-  log('🗑️ 清库完成：实例已回到全新空库状态，页面将出现首启引导')
-}
-
-/**
- * 一次性自动清库：让「拉新镜像部署 = 全新产品」无需任何手工操作（2026-12-07）。
- *
- * ## 判据
- *
- * 数据卷根的 `.workhub-fresh-start` 记着**上次已生效的令牌**。
- * - 标记不存在 → 这是旧版本留下的卷（或全新卷）。旧卷清库；全新卷清库是空操作。
- * - 标记内容 ≠ `FRESH_START_TOKEN` → 同上，清库。
- * - 标记内容 = `FRESH_START_TOKEN` → 已经按当前口径初始化过，**一个字节都不动**。
- *
- * 清库后立刻写入当前令牌，因此它只发生一次：容器重建、`docker compose up -d`、
- * 升级到同令牌的镜像，都不会再动数据。
- *
- * ## 为什么标记要放在数据卷根而不是 pb_data 里
- *
- * 清库删的正是 `pb_data` 本身。标记放里面会被自己删掉，下一次启动又判定为「未初始化」，
- * 于是每次重启都清库 —— 那就成了灾难。
- *
- * ## 与 WORKHUB_RESET 的关系
- *
- * 两者独立：这里管「旧卷自动重置」，那个管「随时手动重置」。手动开关是双变量确认，
- * 保留给「已经初始化过、但想再来一次」的场合。
- */
-function resetIfFreshStart() {
-  let applied = ''
-  try {
-    applied = readFileSync(FRESH_START_MARKER, 'utf8').trim()
-  } catch {
-    /* 标记不存在 = 旧卷或全新卷 */
-  }
-
-  if (applied === FRESH_START_TOKEN) {
-    log(`一次性初始化标记匹配（${FRESH_START_TOKEN}），保留现有数据`)
-    return
-  }
-
-  // 全新卷（pb_data 不存在）时不必大动干戈：仍然写标记，把「已初始化过」这个事实固定下来。
-  if (existsSync(PB_DATA_DIR)) {
-    wipeData(applied ? `检测到旧版数据卷（令牌 ${applied} → ${FRESH_START_TOKEN}）` : '检测到未标记的旧版数据卷')
-  } else {
-    log('未发现既有数据卷：全新部署，无需清库')
-  }
-
-  try {
-    mkdirSync(dirname(FRESH_START_MARKER), { recursive: true })
-    writeFileSync(FRESH_START_MARKER, `${FRESH_START_TOKEN}\n`, { mode: 0o600 })
-    log(`已写入一次性初始化标记：${FRESH_START_MARKER}`)
-  } catch (e) {
-    // 写不进去很危险：下次启动会再次判定为「未初始化」而重复清库。
-    // 宁可让容器起不来，也不能静默地每次重启都删数据。
-    throw new Error(`无法写入一次性初始化标记 ${FRESH_START_MARKER}：${e?.message ?? e}（拒绝启动：否则每次重启都会清库）`)
-  }
-}
-
-/**
- * 受控手动清库：`WORKHUB_RESET=1` 时删掉业务数据，让实例回到「全新空库」（2026-12-07）。
- *
- * 手工 `rm -rf ./data` 有三个坑：① 容易漏掉数据目录**之外**的标记文件
- * （`.admin-initialized` 在 `dirname(PB_DATA_DIR)`，与 pb_data 同级）；
- * ② 不知道该删哪些、怕误删挂载卷里的其它东西；③ 删完还得记得超管凭据要留着。
- * 这里把「回到空库」这件事收进一个显式开关，日志写清删了什么。
- *
- * ## 为什么必须要求第二个确认值
- *
- * `WORKHUB_RESET=1` 单值太容易误触（compose 里留着一行就每次启动都清库）。
- * 因此要求同时给出 `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。这个串故意取得
- * 刺眼 —— 复制粘贴时人会停下来看一眼。
- */
+// 只允许双变量确认后的显式重置删除业务库。迁移与接入凭据留在卷中。
 function resetDataIfRequested() {
   if (process.env.WORKHUB_RESET !== '1') return
   const confirm = process.env.WORKHUB_RESET_CONFIRM || ''
@@ -249,7 +143,10 @@ function resetDataIfRequested() {
     return
   }
 
-  wipeData('WORKHUB_RESET 已确认')
+  log('🗑️ 已确认手动清空业务数据（不可恢复）…')
+  rmSync(PB_DATA_DIR, { recursive: true, force: true })
+  rmSync(join(DATA_ROOT, '.admin-initialized'), { force: true })
+  log('🗑️ 清库完成：实例已回到全新空库状态，页面将出现首启引导')
   log('⚠️ 请立刻从 compose 里去掉 WORKHUB_RESET / WORKHUB_RESET_CONFIRM，否则每次重启都会清库')
 }
 
@@ -540,6 +437,8 @@ function proxyUpgrade(req, socket, head, target) {
 function shutdown(code) {
   if (shuttingDown) return
   shuttingDown = true
+  // 启动早期可能还没有子进程。事件循环会先于 unref 的超时器结束，必须立刻保留失败码。
+  process.exitCode = code
   log('正在停止子进程…')
   for (const c of children) {
     try {
@@ -565,19 +464,12 @@ async function main() {
   if (!existsSync(PB_BIN)) throw new Error(`找不到 PocketBase 二进制：${PB_BIN}`)
   if (!existsSync(join(APP_DIR, 'dist', 'index.html'))) throw new Error('找不到前端产物 /app/dist/index.html')
 
-  // ⚠️ 顺序（每一环都有先后依赖，改动前先读清）：
-  //   ① 一次性自动清库 —— 令牌不匹配才动数据；匹配则一个字节都不碰
-  //   ② 手动开关清库  —— 双变量确认，给「已初始化过但想再来一次」用
-  //   ③ mkdir          —— 必须在清库**之后**：先建后删等于白删
-  //   ④ 恢复环境拦截   —— 必须在清库**之后**：它要拦的标记正是清库要删的
-  //   ⑤ 超管凭据兜底   —— 必须在 upsert 与起 serve **之前**
-  resetIfFreshStart()
+  // 恢复标记位于手动重置的删除范围内，任何卷写入和清库判断都要等核对通过。
+  assertRestoreReviewed()
+  ensureVolumeMarker()
   resetDataIfRequested()
-
   mkdirSync(PB_DATA_DIR, { recursive: true })
   mkdirSync(PB_MIGRATIONS_DIR, { recursive: true })
-
-  assertRestoreReviewed()
 
   // 超管凭据是页面首启引导的**硬依赖**：`/setup/status` 与 `/setup/user` 都要用它
   // （users.createRule 是 Locked，页面建不出账号）。这里兜底保证它一定存在 ——

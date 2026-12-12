@@ -29,6 +29,7 @@ import {
   syncMentionLinks,
   syncRelatedLinks,
   syncRelationLinks,
+  syncTodoCustomerLinks,
 } from './links'
 import type { TxnRelatedInput } from './links'
 import { extractMentions } from '@/modules/notes/mentionParse'
@@ -328,9 +329,10 @@ export async function deleteLedgerCascade(ledgerId: string): Promise<void> {
 export async function saveTodoWithList(
   todo: PutInput<Todo>,
   listId?: string | null,
+  removeCustomerLinks: readonly Pick<Link, 'id' | 'rev'>[] = [],
 ): Promise<string> {
   const now = Date.now()
-  await storage.transaction(['todos', 'todoLists', 'links', 'syncQueue'], async (tx) => {
+  await storage.transaction(['todos', 'customers', 'todoLists', 'links', 'syncQueue'], async (tx) => {
     const prev = await tx.get<Todo>('todos', todo.id)
     assertExpectedRevision(todo, prev)
     if (prev?.deleted) throw new Error('DELETED: 请从回收站显式恢复待办')
@@ -345,6 +347,7 @@ export async function saveTodoWithList(
       ...(restoredAt ? { restoredAt } : {}),
     } as Todo)
     await tx.enqueue('todos', todo.id, 'upsert', now)
+    await syncTodoCustomerLinks(tx, todo.id, prev, todo.customerId, removeCustomerLinks, now)
     if (listId !== undefined) {
       await syncMemberLinks(
         tx,

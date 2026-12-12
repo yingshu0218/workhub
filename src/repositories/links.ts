@@ -2,9 +2,10 @@ import { queryRows, endpointScope } from '@/storage/scoped'
 import { storage } from '@/storage'
 import type { StorageTx } from '@/storage/types'
 import { db } from '@/db/db'
-import type { Link, LinkEndpointTable, LinkKind, LinkMeta } from '@/db/types'
+import type { Link, LinkEndpointTable, LinkKind, LinkMeta, Todo } from '@/db/types'
 import { createRepository } from './repository'
 import { buildLinkId, canonicalEndpoints, type LinkEndpoint } from './linkId'
+import { todoCustomerLinks, todoCustomerScope } from './todoCustomerLinks'
 
 // 纯函数层（id / canonical / 旧字段映射）在 linkId.ts —— db.ts 的 v15 upgrade 也要用，
 // 放这里会构成 db → storage 运行时循环；从这里 re-export 保持既有导入路径不变。
@@ -49,7 +50,11 @@ export async function putLinkTx(
   const isRelation = input.kind === 'relation'
   const prev = await tx.get<Link>('links', id)
   if (isRelation && prev && !prev.deleted) return { id, deduped: true }
-  const meta = isRelation && prev?.meta ? { ...prev.meta, ...input.meta } : input.meta
+  const manualTodoLink = input.kind === 'related' && from.type === 'todos' && to.type === 'customers' &&
+    prev && !prev.deleted && prev.meta?.sourceKind === 'todo_primary'
+  const meta: LinkMeta | undefined = manualTodoLink
+    ? { ...prev.meta, ...input.meta, sourceKind: 'explicit' }
+    : isRelation && prev?.meta ? { ...prev.meta, ...input.meta } : input.meta
   const reviving = prev?.deleted === 1
   await tx.put('links', {
     id,
@@ -144,6 +149,57 @@ export async function unlinkAtoms(input: {
   await linkRepo.softDelete(id)
 }
 
+async function softDeleteLinkTx(tx: StorageTx, l: Link, now: number) {
+  await tx.update('links', l.id, {
+    deleted: 1,
+    updatedAt: now,
+    rev: (l.rev ?? 0) + 1,
+    deletedAt: now,
+    restoredAt: undefined,
+    trashSnapshot: undefined,
+  })
+  await tx.enqueue('links', l.id, 'delete', now)
+}
+
+/** 待办主客户与其他关联可同时存在，用户只主动移除自己看到的指定版本。 */
+export async function syncTodoCustomerLinks(
+  tx: StorageTx,
+  todoId: string,
+  previous: Pick<Todo, 'customerId'> | undefined,
+  after: string | undefined,
+  removals: readonly Pick<Link, 'id' | 'rev'>[],
+  now: number,
+) {
+  const changed = (previous?.customerId || '') !== (after || '')
+  if (!changed && !removals.length) return
+  if (changed && after) {
+    const target = await tx.get<{ id: string }>('customers', after)
+    if (!target || target.deleted) throw new Error('NOT_FOUND: 关联客户不存在或已删除，请重新选择')
+  }
+  // 单客户旧式新建只写行字段，不能额外要求旧 Agent 具有 links 读写权限。
+  if (!previous && !removals.length) return
+  const links = await queryRows<Link>(tx, 'links', todoCustomerScope(todoId))
+  const { primary, independent, needsPrimary } = todoCustomerLinks(links, todoId, previous?.customerId)
+  const selected = new Map(independent.map(entry => [entry.link.id, entry]))
+  for (const removal of removals) {
+    const entry = selected.get(removal.id)
+    if (!entry || entry.link.rev !== removal.rev || entry.id === after)
+      throw new Error('VERSION_CONFLICT: 客户关联已变化，请重新核对后再解除')
+    selected.delete(removal.id)
+    await softDeleteLinkTx(tx, entry.link, now)
+  }
+  if (!changed) return
+  if (primary) await softDeleteLinkTx(tx, primary, now)
+  if (after && needsPrimary(after)) {
+    await putLinkTx(tx, {
+      from: { type: 'todos', id: todoId },
+      to: { type: 'customers', id: after },
+      kind: 'related',
+      meta: { sourceKind: 'todo_primary' },
+    }, now)
+  }
+}
+
 /** from 方向关联查询（[fromType+fromId] 复合索引；过滤墓碑；可选 kind 收窄） */
 export async function linksOf(
   table: LinkEndpointTable,
@@ -212,15 +268,7 @@ export async function syncMentionLinks(
   for (const l of existing) {
     if (wantedKeys.has(`${l.toType}:${l.toId}`)) continue
     if (l.deleted === 1) continue
-    await tx.update('links', l.id, {
-      deleted: 1,
-      updatedAt: now,
-      rev: (l.rev ?? 0) + 1,
-      deletedAt: now,
-      restoredAt: undefined,
-      trashSnapshot: undefined,
-    })
-    await tx.enqueue('links', l.id, 'delete', now)
+    await softDeleteLinkTx(tx, l, now)
   }
 }
 
@@ -273,15 +321,7 @@ export async function syncRelatedLinks(
   for (const l of existing) {
     if (wantedKeys.has(`${l.toType}:${l.toId}`)) continue
     if (l.deleted === 1) continue
-    await tx.update('links', l.id, {
-      deleted: 1,
-      updatedAt: now,
-      rev: (l.rev ?? 0) + 1,
-      deletedAt: now,
-      restoredAt: undefined,
-      trashSnapshot: undefined,
-    })
-    await tx.enqueue('links', l.id, 'delete', now)
+    await softDeleteLinkTx(tx, l, now)
   }
 }
 
@@ -326,15 +366,7 @@ export async function syncMemberLinks(
   )
   for (const l of existing) {
     if (l.id === keepId) continue
-    await tx.update('links', l.id, {
-      deleted: 1,
-      updatedAt: now,
-      rev: (l.rev ?? 0) + 1,
-      deletedAt: now,
-      restoredAt: undefined,
-      trashSnapshot: undefined,
-    })
-    await tx.enqueue('links', l.id, 'delete', now)
+    await softDeleteLinkTx(tx, l, now)
   }
 }
 
@@ -407,15 +439,7 @@ export async function syncRelationLinks(
     if (l.deleted === 1) continue
     const other = l.fromId === customerId ? l.toId : l.fromId
     if (wantedKeys.has(keyOf(customerId, other, l.meta?.label ?? '', l.meta?.category))) continue
-    await tx.update('links', l.id, {
-      deleted: 1,
-      updatedAt: now,
-      rev: (l.rev ?? 0) + 1,
-      deletedAt: now,
-      restoredAt: undefined,
-      trashSnapshot: undefined,
-    })
-    await tx.enqueue('links', l.id, 'delete', now)
+    await softDeleteLinkTx(tx, l, now)
   }
 }
 
@@ -447,15 +471,7 @@ export async function cascadeSoftDeleteLinks(
       (keys.has(`${l.fromType}:${l.fromId}`) || keys.has(`${l.toType}:${l.toId}`)),
   )
   for (const l of hit) {
-    await tx.update('links', l.id, {
-      deleted: 1,
-      updatedAt: now,
-      rev: (l.rev ?? 0) + 1,
-      deletedAt: now,
-      restoredAt: undefined,
-      trashSnapshot: undefined,
-    })
-    await tx.enqueue('links', l.id, 'delete', now)
+    await softDeleteLinkTx(tx, l, now)
   }
   return hit.map((l) => l.id)
 }
@@ -481,9 +497,12 @@ export async function reviveCascadeLinks(
   for (const id of linkIds) {
     const link = await tx.get<Link>('links', id)
     if (!link || link.deleted !== 1) continue // 已被 30 天清理或已是活记录：无事可做
-    const from = await tx.get<{ id: string }>(link.fromType, link.fromId)
+    const from = await tx.get<{ id: string; customerId?: string }>(link.fromType, link.fromId)
     const to = await tx.get<{ id: string }>(link.toType, link.toId)
-    if (!from || from.deleted || !to || to.deleted) {
+    // 恢复客户时，行字段已经按快照尝试回填。如果删除期间已改挂别处，旧派生边也不能复活。
+    const displaced = link.fromType === 'todos' && link.toType === 'customers' &&
+      link.meta?.sourceKind === 'todo_primary' && from?.customerId !== link.toId
+    if (!from || from.deleted || !to || to.deleted || displaced) {
       skipped++
       continue
     }

@@ -48,16 +48,22 @@
 镜像地址：`docker.cnb.cool/<组织>/<仓库>`（本项目即 `docker.cnb.cool/blueteam0715/workhub`）。
 **推 CNB 自有制品库不需要任何登录**，流水线内置触发者凭据。
 
-两个刻意的设计：
+镜像发布遵循以下顺序。
 
 - **`lock(wait: true)` 串行化**：连续两次 push 会并发构建，若「旧」构建最后推完，`latest` 会**静默退回旧镜像**。加锁让它们排队，保证最新的最后落地。
 - **先推 sha 再推 `latest`**：中途失败时 `latest` 不会指向一个没推全的镜像。
-- **tag 推送不触发 GitHub 镜像**：那是刻意的 —— tag_push 事件下检出的是该 tag 所在提交，会把 GitHub 的 `main` 推回退（详见 `.cnb.yml` 里 mirror 段的说明）。tag 的同步由「每日 03:00 兜底 + 通常伴随的 main 推送」覆盖。
+- CNB 自动同步 GitHub 的任务及定时任务均已停用。发起 Android 构建前请核对 GitHub 目标提交与本次候选一致。
 
 > ⚠️ CNB 的**顶层键匹配的是「分支名或 Tag 名」**：写 `main: tag_push:` 匹配的是「名叫 main 的 Tag」，
 > 会永不触发**且不报错**。要匹配所有 v 开头的 tag，只能写 `"v*":`。
 
 ## 4. 构建验证
+
+推送前运行 `npm run check:all`。镜像构建时再由 `verified` 阶段校验 PocketBase 0.40.2 下载摘要，复用实际构建产物运行 `scripts/verify-release.mjs`。临时库只写合成数据，任一脚本失败就阻止生成运行镜像。Python、测试进程和测试脚本不进入运行镜像。
+
+在本机运行 `PB_BIN=/path/to/pocketbase npm run check:release`。需要 `ps` 和支持只读 SQLite WAL 的 Python 3。检查程序会用临时空库检测解释器，优先使用 `python3`，必要时检测已安装的带版本号命令。可设 `PYTHON` 指定解释器路径。检测失败会终止检查。
+
+另设 `PERSONAL_SCALE=1` 可对合成大库运行压力测试，默认每项 30 次。查询 P95 须低于 500 毫秒，复合提交 P95 须低于 1,000 毫秒。程序只连接本机隔离实例，退出时清理自己创建的临时工作目录。
 
 ```bash
 # ① 看构建状态（拿到构建号 sn）
@@ -94,41 +100,26 @@ cnb registries list-package-tags --slug blueteam0715/workhub --type docker --nam
 
 ### 5.2 部署步骤
 
-```bash
-# ① 无需登录：制品库随仓库公开，服务器直接 pull（若日后把仓库改回私有，pull 会 401）
-
-# ② 落地编排文件与凭据（仅首次）
-ssh <host> 'sudo mkdir -p /opt/workhub/data'
-scp deploy/docker/docker-compose.yml <host>:/tmp/ && \
-  ssh <host> 'sudo mv /tmp/docker-compose.yml /opt/workhub/'
-# .env（600）里放 PB_SUPERUSER / PB_SUPERUSER_PASSWORD / WORKHUB_RELAY_TOKEN
-
-# ③ 备份（升级前必做：2026-12-07 起，旧数据卷上「拉新镜像」会在启动前自动清库一次）
-ssh <host> 'cd /opt/workhub && mkdir -p backups && sudo tar czf backups/data-$(date +%Y%m%d-%H%M).tar.gz data'
-
-# ④ 拉镜像并启动 —— 以后每次更新只需要这两条
-ssh <host> 'cd /opt/workhub && sudo docker compose pull && sudo docker compose up -d'
-
-# ⑤ 验收
-curl -sI https://team.fpigeon.fun/api/health | head -1                       # 200
-curl -s -o /dev/null -w '%{http_code}\n' https://team.fpigeon.fun/_/        # 200（PB 管理台）
-```
+1. 核对构建通过的提交、目标架构及镜像 revision。先拉取对应提交的镜像。遇到 401 时核实拉取权限并更新制品库登录，避免停机后才发现镜像不可用。
+2. 首次部署按 [Compose 说明](../deploy/docker/README.md) 准备独立数据卷和受限的环境文件。升级时核对现有挂载路径，保留原凭据。普通升级保持清库开关和恢复放行开关为空。
+3. 升级前停止写入并停止使用该卷的进程。备份完整数据卷，保留库、附件、卷根标记和凭据。验证备份完整性，在隔离目录用带恢复保护的入口验证恢复。检查失败时停止升级，保留原卷。
+4. 使用已经核验的镜像重建，保留原卷。核对运行版本、`/api/health`、初始化状态、原账号登录、历史数据和 Agent 配对与撤销。已有库意外显示初始化页面时，先查挂载和迁移记录，切勿重新建号。
 
 ### 5.3 首次启动会做三件事（幂等，可安全重复）
 
 建/更新超管（若给了凭据）→ 等 PB 与站点就绪 → **库内为空时**导入 `pb_setup/collections.json`。
 
-⚠️ **全新起步（2026-12-07 起）：拉新镜像即全新产品，零手工操作。** `entrypoint.mjs` 内置一次性令牌
-`FRESH_START_TOKEN`；启动时比对数据卷根的 `.workhub-fresh-start` —— 不匹配（或无标记）即判定为旧版数据卷，
-**在 PB 启动前自动清库一次**并写入令牌；匹配则一个字节都不动。因此：
+**2026-12-12 起的新版入口保留现有业务数据。** 升级、容器重建、缺少或更换
+`.workhub-fresh-start` 标记均不会自动清库。标记仅用于兼容旧镜像，读写异常时停止启动。
 
-- 旧数据卷（例如 11-03 的 `bcda2f6`）第一次拉新镜像会**清空业务数据**，日志顺序是「清库完成 → 集合导入 → 站点已就绪」，
-  集合导入显示的是「空库，开始导入集合」而不是「跳过导入」。这是预期，不是误重建。
-- 清库只删 `pb_data` 与同级 `.admin-initialized`；**不删**迁移目录（代码）、`relay-token`（删了已接入 Agent 全部失效）、
-  `.workhub-superuser`。
+- 隔离恢复产生的 `RESTORE_REVIEW_REQUIRED` 会在任何卷写入前阻止启动并返回非零退出码。
+  先核对恢复点后的操作、外部删除登记、草稿和附件，再按[隔离恢复说明](../deploy/docker/README.md#升级与隔离恢复)放行。
+  旧版入口可能清空无标记的恢复目录，请勿直接用旧镜像挂载恢复卷。
+- 只有确认手动重置时才会删除 `pb_data` 和同级的 `.admin-initialized`，保留迁移目录、
+  `relay-token` 和 `.workhub-superuser`。独立 Agent 需要重新配对。
 - `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` 缺失时，entrypoint 自动生成随机凭据落盘（`data/.workhub-superuser`，0600，
   密码不进日志、不下发页面）并同步进 `process.env` —— 首启引导建号硬依赖它，缺了会 503 且库里没有账号，无人能登录。
-- 手动再清一次：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`（两个都要给，缺一即忽略；
+- 仅在明确要清空全部业务数据并已备份时临时设置 `WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`（两个都要给，缺一即忽略。
   ⚠️ 不可恢复，**执行完立刻从 compose 里去掉这两行**，否则每次重启都清库）。
 - ⚠️ **`/data` 必须挂卷**：全删也不碰镜像，但删掉卷外的数据没有任何备份可救。
 
@@ -141,44 +132,13 @@ PocketBase 首次启动会**自动建一个 `users` 集合**（不以 `_` 开头
 
 ⚠️ **`/data` 必须挂卷**，PB 的库与上传物都在里面。不挂卷则容器重建即丢数据。
 
-### 5.4 首次部署后必须做的一步：关闭公开注册
+### 5.4 核验公开注册与拥有者初始化
 
-PocketBase 会自动创建 `users` 集合，其 **Create rule 默认为空 = 公开注册**。而本项目所有业务
-集合的规则统一是 `@request.auth.id != ''`（登录即可读写全部，团队共用一份数据，**无 per-user 隔离**）。
-两者组合的后果是：**任何能访问该域名的人都能自助注册，注册后立刻能读写全部业务数据。**
+迁移 [1794355200](../pb_setup/pb_migrations/1794355200_reliability.js) 会把 `users.createRule` 设为 `null`，锁定直接注册。首次创建拥有者由服务端引导处理。只导入业务集合不能代替迁移。
 
-自用 / 小团队场景必须关掉（已在本项目正式环境执行，2026-10-09）：
-
-```bash
-# 取超管 token —— 密码让脚本自己在服务器上读，不进命令行、不进日志
-PW=$(sudo grep '^PB_SUPERUSER_PASSWORD=' /opt/workhub/.env | cut -d= -f2-)
-TOKEN=$(curl -s -X POST http://127.0.0.1:8790/api/collections/_superusers/auth-with-password \
-  -H 'content-type: application/json' \
-  -d "{\"identity\":\"deploy@nexus.local\",\"password\":\"$PW\"}" \
-  | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
-
-# 把 users.createRule 置为 null（= Locked，仅超管可建记录）
-curl -s -X PATCH http://127.0.0.1:8790/api/collections/users \
-  -H "authorization: $TOKEN" -H 'content-type: application/json' \
-  -d '{"createRule": null}'
-```
-
-管理台等价操作：`/_/` → `users` → **Edit collection** → **API Rules** 标签 → **Create rule**
-清空输入框后点右侧**锁形图标**（变 `Locked`）→ Save。
-
-**验证**（应得 403）——这条要**双向验**才算数：
-
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<域名>/api/collections/users/records \
-  -H 'content-type: application/json' \
-  -d '{"email":"x@example.invalid","password":"12345678","passwordConfirm":"12345678"}'
-# 关闭前 → 200（真的建出账号）；关闭后 → 403 "Only superusers can perform this action."
-```
-
-⚠️ **这条设置存在数据卷里（`data.db`），不在代码里** —— 换机器 / 重建空库 / **2026-12-07 起每次「拉新镜像」自动清库**之后都会回到「公开注册」，需重新执行一次。`pb_setup/collections.json` 是 28 个集合、**不含 `users` 条目**（users 由 PB 自动创建），所以导入 schema 也带不上它。首个账号改用页面首启引导创建（`/setup/user`，仅 `users` 为空时可用），**不要再在管理台手工 New record**。
-
-⚠️ 别忘了核对**副作用**：PATCH 应当只改规则。改完比对 `fields` 与 `indexes` 的数量是否不变
-（本项目的实测结果：字段 10/10、索引 2/2，未变）。
+- 升级后通过管理界面只读核对 `users` 的 Create rule 为 Locked，并确认已有库的 `/setup/status` 返回 `needsSetup: false`。
+- 在隔离库运行发布检查，验证首个账号只能创建一次、匿名直接注册返回 403。不要向正式站提交试注册数据。
+- 结果不符时暂停开放，检查实际使用的镜像、卷与迁移记录。禁止用重新初始化或清库修复规则。
 
 ## 6. 与其它部署通道的关系
 

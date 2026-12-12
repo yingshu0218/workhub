@@ -30,7 +30,7 @@ async function test(name,run){await run();passed.push(name);console.log('PASS',n
 const sha=s=>createHash('sha256').update(s).digest('hex')
 const legacyLink=(fromType,fromId,toType,toId,kind='related',meta={})=>{let from={type:fromType,id:fromId},to={type:toType,id:toId};if(kind==='relation'&&from.id>to.id)[from,to]=[to,from];const seed=`${from.type}:${from.id}|${to.type}:${to.id}|${kind}|${kind==='relation'?(meta.label || '')+'#'+(meta.category || ''):''}`;return 'lk-'+BigInt('0x'+sha(seed)).toString(36).padStart(15,'0').slice(0,15)}
 let keyA,keyB,v1BackupPath,relayKey
-async function list(key){const response=await fetch(`http://127.0.0.1:${relayPort}/relay/mcp`,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:++number,method:'tools/list'})});return {status:response.status,body:await response.json()}}
+async function list(key,full=false){const response=await fetch(`http://127.0.0.1:${relayPort}/relay/mcp${full?'?catalog=full':''}`,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:++number,method:'tools/list'})});return {status:response.status,body:await response.json()}}
 async function rpc(name,args,key=keyA){const r=await fetch(`http://127.0.0.1:${relayPort}/relay/mcp`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({jsonrpc:'2.0',id:++number,method:'tools/call',params:{name,arguments:args}})});const body=await r.json();if(body.error)return {ok:false,error:body.error.message,status:r.status};let value;try{value=JSON.parse(body.result.content[0].text)}catch{value={error:body.result?.content?.[0]?.text}}return {ok:!body.result.isError,data:value,error:body.result.isError?(value.error || body.result.content[0].text):undefined}}
 async function good(name,args,key){const r=await rpc(name,args,key);assert.equal(r.ok,true,JSON.stringify(r));covered.add(name);return r.data}
 async function preview(kind,input,id='capture_'+(++number),key=keyA){return good('preview_'+kind,{requestId:id,generation,input},key)}
@@ -101,11 +101,14 @@ try{
     }finally{ws.close();await once(ws,'close')}
   })
   await test('A20 标准MCP公开工具目录与世代查询，零浏览器执行',async()=>{
-    const {body}=await list(keyA)
+    const {body}=await list(keyA,true)
     assert.equal(body.result.tools.length,49)
     assert.ok(!body.result.tools.some(t=>t.name==='crm_addRelation'))
     const regular=(await ok('/api/workhub/agents',{action:'issue',name:'现行全域发现',capabilities:caps.filter(cap=>!cap.startsWith('habit:'))})).token
-    assert.equal((await list(regular)).body.result.tools.length,48)
+    const compact=(await list(regular)).body.result.tools
+    assert.equal(compact.length,20)
+    assert.ok(['resolveEntity','confirm_preview','preview_capture','commit_operation'].every(name=>compact.some(t=>t.name===name)))
+    assert.equal((await list(regular,true)).body.result.tools.length,48)
     assert.ok(body.result.tools.some(t=>t.name==='commit_operation'&&t.annotations.risk==='high'&&t.inputSchema.properties.requestId))
     assert.ok(body.result.tools.find(t=>t.name==='fin_recordTransaction').inputSchema.properties.confirmToken)
     for(const name of ['listTodos','get_activity','commit_capture','commit_amend','commit_undo','commit_merge','commit_delete','commit_purge','searchEntities']){
@@ -142,6 +145,25 @@ try{
   await test('A12 A13 A14 全量分币种汇总与联系人上下文',async()=>{
     const finance=await good('query_finance',{});assert.equal(finance.totals.CNY.incomeMinor,200000);assert.equal(finance.amountUnit,'minor')
     const c=await good('get_contact_context',{id:'v1:contact'});assert.equal(c.commitments.items.length,1);assert.equal(c.finance.totals.CNY.incomeMinor,200000)
+    const graph=await good('query_graph',{table:'todos',id:taskId,depth:1})
+    assert.ok(graph.edges.some(edge=>edge.to==='customers:v1:contact'&&edge.evidence.activityId===activityId))
+    assert.ok(graph.edges.some(edge=>edge.semantic==='commitment_source'&&edge.from==='activities:'+activityId))
+    const duplicate=await rpc('preview_capture',{requestId:'duplicate_different_event',generation,input:{activities:[{
+      key:'separate-event',title:'核对收款',occurredAt:'2026-11-06',timePrecision:'date',
+      transactions:[{...input.activities[0].transactions[0],occurredAt:'2026-11-11'}],
+    }]}})
+    assert.equal(duplicate.ok,false)
+    assert.match(duplicate.error,/DUPLICATE_REVIEW_REQUIRED/)
+    // 上海 11 日零点收款，在 UTC 仍属 10 日。两个入口必须同时跨越这条日界。
+    for (const [timeZone, day, count] of [['UTC','2026-11-10',1],['UTC','2026-11-11',0],['Asia/Shanghai','2026-11-10',0],['Asia/Shanghai','2026-11-11',1]]) {
+      const range={from:day,to:day,timeZone}
+      const detail=await good('query_finance',{contactId:'v1:contact',...range})
+      const context=await good('get_contact_context',{id:'v1:contact',...range})
+      assert.equal(detail.totalMatched,count)
+      assert.equal(context.finance.totalMatched,count)
+      assert.deepEqual(context.finance.totals,detail.totals)
+      assert.equal(context.finance.scope.timeZone,timeZone)
+    }
   })
   await test('A04 身份别名与同名歧义，A28内容不能提升权限',async()=>{
     const match=await good('resolve_contacts',{query:'老王称呼'});assert.equal(match.status,'resolved')
@@ -410,7 +432,7 @@ try{
     assert.equal((await api(path,body,'','POST',{'X-Workhub-Agent-Key':keyB})).status,403)
   })
   await test('通用建联保留整组录入的关系来源并复活同一墓碑，旧名可重试回执',async()=>{
-    const catalog=await list(keyA)
+    const catalog=await list(keyA,true)
     const names=catalog.body.result.tools.map(tool=>tool.name)
     assert.ok(names.includes('link_link') && !names.includes('crm_addRelation'))
     const input={
@@ -461,6 +483,21 @@ try{
     assert.deepEqual(revived.meta,meta)
     const graph=await good('query_graph',{table:'customers',id:fromId})
     assert.equal(graph.edges.find(edge=>edge.id===relation.id).evidence.activityId,activity.id)
+  })
+  await test('Agent 整组创建后经旧工具改派、转回和清空，独立客户仍保留',async()=>{
+    const names=['改派主客户','改派独立客户','改派新客户']
+    const capture=await commit(await preview('capture',{
+      contacts:names.map((name,i)=>({name,key:'c'+i})),
+      activities:[{key:'a',title:'跨入口改派',occurredAt:'2026-11-05',timePrecision:'date',
+        contactIds:['c0','c1'],tasks:[{key:'t',title:'跨入口改派待办'}]}],
+    },'capture_primary_customer'))
+    const ids=names.map(name=>capture.changes.find(c=>c.table==='customers' && c.row.name===name).id)
+    const todoId=capture.changes.find(c=>c.table==='todos').id
+    const has=async contactId=>(await good('query_tasks',{contactId})).items.some(t=>t.id===todoId)
+    for (const [step,next] of [ids[2],ids[0],null].entries()) {
+      await good('todo_updateTodo',{todoId,customerId:next,generation,requestId:'old_tool_transfer_'+step})
+      for (const id of ids) assert.equal(await has(id),id===next || id===ids[1], '改派结果与客户查询不符，步骤 '+step)
+    }
   })
   await test('A26 撤销一个凭据后已存在会话和旧回执重试拒绝，另一客户端可用',async()=>{
     const credentials=await ok('/api/workhub/agents',{action:'list'}),a=credentials.items.find(r=>r.name==='合成Agent A')

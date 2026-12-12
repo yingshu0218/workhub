@@ -1,33 +1,46 @@
 import { db } from '@/db/db'
+import { connectionEpoch } from '@/platform/endpoint'
 import { clientRequest } from '@/platform/request'
-import { clientSession, requireClientSession } from '@/storage/clientSession'
+import { clientSession, requireClientSession, type ClientSession } from '@/storage/clientSession'
 import {
   MIRROR_CURSOR,
+  mirrorVersion,
   publishMirror,
   type SyncBatch,
   type MirrorChange,
 } from '@/storage/clientMirror'
 import { useSyncStore } from './store'
 
-const running = new Map<string, Promise<void>>()
-export async function pullClientChanges(forceSnapshot = false): Promise<void> {
-  const key = clientSession()?.key
-  if (!key) return
-  if (running.has(key)) return running.get(key)!
-  const task = run(forceSnapshot).finally(() => {
-    running.delete(key)
-  })
-  running.set(key, task)
-  return task
+const running = new Map<number, Promise<SyncBatch['mode']>>()
+function requireConnection(context: ClientSession, epoch: number) {
+  requireClientSession(context)
+  if (epoch !== connectionEpoch()) throw new Error('SESSION_CHANGED: 同步期间连接已改变')
 }
-async function run(forceSnapshot: boolean) {
+
+export async function pullClientChanges(forceSnapshot = false): Promise<void> {
   const context = clientSession()
   if (!context) return
+  const epoch = connectionEpoch()
+  let task = running.get(epoch)
+  if (!task) {
+    task = Promise.resolve()
+      .then(() => run(context, epoch, forceSnapshot))
+      .finally(() => running.delete(epoch))
+    running.set(epoch, task)
+  }
+  const completed = await task
+  requireConnection(context, epoch)
+  // 先等增量发布，再复用同一轮全量修复。无游标的普通首轮本身就是快照。
+  if (forceSnapshot && completed === 'delta') return pullClientChanges(true)
+}
+
+async function run(context: ClientSession, epoch: number, forceSnapshot: boolean): Promise<SyncBatch['mode']> {
+  requireConnection(context, epoch)
   const cache = db,
     store = useSyncStore.getState()
   store.setStatus('syncing')
   try {
-    const mirrorVersion = Number((await cache.meta.get('client:mirrorVersion'))?.value || 0)
+    const version = await mirrorVersion(cache)
     const old = await cache.meta.get(MIRROR_CURSOR),
       initial = forceSnapshot ? undefined : (old?.value as string | undefined)
     let cursor = initial,
@@ -36,7 +49,7 @@ async function run(forceSnapshot: boolean) {
       restarts = 0
     // 响应每批200行；快照/增量窗口全部完成才原子发布。中断仅保留可重建暂存。
     for (let page = 0; page < 10000; page++) {
-      requireClientSession(context)
+      requireConnection(context, epoch)
       let batch: SyncBatch
       try {
         batch = (await clientRequest('/api/workhub/sync', {
@@ -56,7 +69,7 @@ async function run(forceSnapshot: boolean) {
         }
         throw error
       }
-      requireClientSession(context)
+      requireConnection(context, epoch)
       if (
         batch.generation !== context.generation ||
         batch.schema !== context.schema ||
@@ -74,6 +87,7 @@ async function run(forceSnapshot: boolean) {
         },
       })
       if (batch.complete) {
+        requireConnection(context, epoch)
         await publishMirror(
           changes,
           context,
@@ -81,8 +95,9 @@ async function run(forceSnapshot: boolean) {
           mode === 'snapshot',
           forceSnapshot ? undefined : initial,
           batch.watermark,
-          mirrorVersion,
+          version,
         )
+        requireConnection(context, epoch)
         store.setStatus('synced')
         store.setLastSync(Date.now())
         store.setLastError(null)
@@ -92,14 +107,14 @@ async function run(forceSnapshot: boolean) {
           reachability: 'online',
           lastCheckedAt: Date.now(),
         })
-        return
+        return mode
       }
       if (cursor === batch.nextCursor) throw new Error('SYNC_NO_PROGRESS: 服务端游标没有前进')
       cursor = batch.nextCursor
     }
     throw new Error('LIMIT_EXCEEDED: 同步窗口过大，请重新建立快照')
   } catch (error) {
-    requireClientSession(context)
+    requireConnection(context, epoch)
     store.setStatus('offline')
     store.setLastError(String(error))
     store.setConnectivity({

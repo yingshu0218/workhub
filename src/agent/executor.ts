@@ -18,11 +18,9 @@ import {
   addCustomerRelation,
   saveTransactionWithAttachments,
   saveTodoWithList,
-  setTodoList,
   linkAtoms,
   unlinkAtoms,
   deleteNoteCascade,
-  todoRepo,
 } from '@/repositories'
 import { toggleTodoDone } from '@/modules/todo/toggle'
 import { splitTodoText } from '@/modules/todo/title'
@@ -542,25 +540,21 @@ export async function todo_updateTodo(input: unknown): Promise<AgentOpResult> {
   if (customerId.touched) patch.customerId = customerId.value
   const projectId = triState(d.projectId)
   if (projectId.touched) patch.projectId = projectId.value
-  const listId = triState(d.listId)
-
   // 弱引用校验：关联对象必须存在（拒绝挂到已删客户/项目/清单上，避免图里出现悬挂边）
   const links = await assertLinks([
     { id: patch.customerId, table: tableRef('customers'), what: '客户' },
     { id: patch.projectId, table: tableRef('projects'), what: '项目' },
-    { id: listId.touched ? (listId.value ?? undefined) : undefined, table: tableRef('todoLists'), what: '待办清单' },
+    { id: d.listId, table: tableRef('todoLists'), what: '待办清单' },
   ])
   if (!links.ok) return err(links.error)
 
-  await todoRepo.put({ ...prev, ...patch })
-  // 清单归属已迁 links（v16 member）：touched 才动（null = 移回收集箱）；
-  // 放在行更新之后 —— 幽灵清单会抛错返回，但行内其余字段已按用户要求更新（各自独立成立）
-  if (listId.touched) {
-    try {
-      await setTodoList(d.todoId, listId.value ?? undefined)
-    } catch (e) {
-      return err(e instanceof Error ? e.message : '清单归属失败')
-    }
+  // 同一事务校验并同步主客户关系和清单。未传 listId 时保持原归属，null 才移回收集箱。
+  try {
+    await saveTodoWithList({ ...prev, ...patch }, d.listId)
+  } catch (e) {
+    const message = e instanceof Error ? e.message : '待办保存失败'
+    if (/FORBIDDEN: links\b/.test(message)) return err('FORBIDDEN: 核对待办关联需要 link:read 权限')
+    return err(message)
   }
   return ok({ todoId: d.todoId, updated: Object.keys(patch) })
 }

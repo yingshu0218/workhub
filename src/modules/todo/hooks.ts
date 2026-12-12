@@ -2,7 +2,8 @@ import { db } from '@/db/db'
 import { storage } from '@/storage'
 import { newId, setTodoList } from '@/repositories'
 import { cascadeSoftDeleteLinks, memberIndexOf } from '@/repositories/links'
-import type { Link } from '@/db/types'
+import type { Customer, Link } from '@/db/types'
+import { todoCustomerLinks } from '@/repositories/todoCustomerLinks'
 import { nextSortOrder, reorderBySortOrder } from '@/repositories/sortOrder'
 import type { TodoList, Todo, TrashSnapshot } from '@/db/types'
 import { useQuery } from '@/queries/hooks'
@@ -157,5 +158,27 @@ export function useTodoListIdOf(): Map<string, string> {
 }
 
 const EMPTY_MEMBER_ROWS: Link[] = []
+
+export function useIndependentTodoCustomers(todo: Todo | null | undefined, customers: Customer[]) {
+  const id = todo?.id
+  const rows = useQuery(async () => id
+    ? db.links.where('[fromType+fromId]').equals(['todos', id])
+      .or('[toType+toId]').equals(['todos', id]).toArray()
+    : [], [id])
+  if (!id || !rows?.length) return []
+  // 手工关联允许双方向。按客户只显示一次，解除时核对用户看到的每一条关系的版本。
+  const { independent } = todoCustomerLinks(rows, id, todo?.customerId)
+  const grouped = new Map<string, Link[]>()
+  for (const { id, link } of independent) {
+    const links = grouped.get(id) ?? []
+    links.push(link)
+    grouped.set(id, links)
+  }
+  return Array.from(grouped, ([id, links]) => {
+    const customer = customers.find(c => c.id === id)
+    const label = customer?.company ? `${customer.company} · ${customer.name}` : customer?.name ?? '已删除'
+    return { id, links, label }
+  })
+}
 
 export { setTodoList }

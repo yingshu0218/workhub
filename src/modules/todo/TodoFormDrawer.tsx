@@ -19,7 +19,7 @@ import { chipTagStyle } from '@/design-system/ChipTagInput'
 import { useToast } from '@/design-system/Toast'
 import { useCollection } from '@/queries/hooks'
 import { newId, saveTodoWithList } from '@/repositories'
-import type { Todo, Customer, Project } from '@/db/types'
+import type { Todo, Customer, Link, Project } from '@/db/types'
 import { hiddenCustomerIds } from '@/modules/crm/blacklist'
 import { useContactBlacklistSettings } from '@/modules/crm/blacklistHooks'
 import { splitTodoText, toTodoText } from './title'
@@ -39,7 +39,7 @@ import {
   removeTodoTag,
   settleTagsFromText,
 } from './tags'
-import { useTodoListIdOf, useTodoListOptions } from './hooks'
+import { useIndependentTodoCustomers, useTodoListIdOf, useTodoListOptions } from './hooks'
 import { todayKey, todoDayKey } from './domain'
 
 export function TodoFormDrawer({
@@ -77,6 +77,8 @@ export function TodoFormDrawer({
   const isVoidedEditing = todo?.status === 'voided'
   const [dueAt, setDueAt] = useState('')
   const [customerId, setCustomerId] = useState('')
+  const independentCustomers = useIndependentTodoCustomers(open ? todo : null, customers)
+  const [unlinks, setUnlinks] = useState<Map<string, Pick<Link, 'id' | 'rev'>[]>>(new Map())
   const [listId, setListId] = useState('')
   const [projectId, setProjectId] = useState('')
   // 标签（Issue #148）：`#` + 回车创建，或保存时从正文尾部的 `#词` 结算
@@ -125,6 +127,7 @@ export function TodoFormDrawer({
   const [lastKey, setLastKey] = useState('')
   if (openKey !== lastKey) {
     setLastKey(openKey)
+    setUnlinks(new Map())
     const pending = pendingCommandFor('todos', todo?.id ?? draftId.current)
     const original = pending?.writes.find(w => w.table === 'todos')?.value
     if (original) {
@@ -224,7 +227,7 @@ export function TodoFormDrawer({
     setBusy(true)
     try {
       // 清单归属已迁 links（v16 member）：与待办行同事务（null = 移回收集箱）
-      await saveTodoWithList(base, listId || null)
+      await saveTodoWithList(base, listId || null, [...unlinks.values()].flat())
       if (reactivated) toast.success(`已恢复为未完成：${title}`)
       onSaved?.(base, listId || undefined)
       draftId.current = null
@@ -464,7 +467,7 @@ export function TodoFormDrawer({
               />
             </Field>
 
-            <Field label="关联客户">
+            <Field label={independentCustomers.length ? '主要关联客户' : '关联客户'}>
               <MatchCombobox
                 value={customerId}
                 hiddenIds={pickerHiddenIds}
@@ -475,9 +478,47 @@ export function TodoFormDrawer({
                 }))}
                 placeholder="输入公司或姓名模糊搜索，如：深蓝"
                 emptyText="没有匹配的客户"
-                onChange={setCustomerId}
+                onChange={id => {
+                  setCustomerId(id)
+                  if (unlinks.has(id)) {
+                    const next = new Map(unlinks)
+                    next.delete(id)
+                    setUnlinks(next)
+                  }
+                }}
               />
             </Field>
+            {independentCustomers.length > 0 && (
+              <div className="space-y-1.5 text-[0.8571rem]">
+                <p className="font-medium text-on-surface-variant">独立关联客户</p>
+                <p className="text-[0.7857rem] text-outline">更换主要客户后仍保留这些关联。解除将在保存时生效。</p>
+                {independentCustomers.map(({ id, label, links }) => {
+                  const removing = unlinks.has(id)
+                  return (
+                    <div className="flex items-center justify-between gap-2" key={id}>
+                      <span className={removing ? 'break-all text-outline line-through' : 'break-all'}>{label}</span>
+                      {id === customerId ? (
+                        <span className="shrink-0 text-outline">也是主要客户</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="shrink-0 py-1 text-primary"
+                          aria-label={`${removing ? '取消解除' : '解除关联'} · ${label}`}
+                          onClick={() => {
+                            const next = new Map(unlinks)
+                            if (removing) next.delete(id)
+                            else next.set(id, links.map(({ id, rev }) => ({ id, rev })))
+                            setUnlinks(next)
+                          }}
+                        >
+                          {removing ? '取消解除' : '解除关联'}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </section>
         </div>
         {error && <div className="mb-3 text-[0.8571rem] text-danger">{error}</div>}

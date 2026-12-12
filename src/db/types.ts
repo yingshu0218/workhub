@@ -724,7 +724,7 @@ export type LinkKind = (typeof LINK_KINDS)[number]
 export interface LinkMeta {
   sourceActivityIds?: string[]
   sourceActivityId?: string
-  sourceKind?: 'explicit' | 'legacy' | 'participation' | 'finance'
+  sourceKind?: 'explicit' | 'legacy' | 'participation' | 'finance' | 'todo_primary'
   label?: string
   category?: RelationCategory
 }

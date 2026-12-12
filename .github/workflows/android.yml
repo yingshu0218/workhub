@@ -9,7 +9,7 @@
 #    （origin 与 github 各推一次）。**它不会自动跟上 CNB**，别默认它是最新的。
 #
 # 签名密钥在本仓库 Secrets：ANDROID_KEYSTORE_B64 / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
-# 缺密钥时 release 仍能构建，只是产物未签名、装不上 —— 与本地行为一致（见 build.gradle.kts）。
+# release 需要完整的签名配置，上传前核实每个 APK 的签名和目标架构。
 
 name: android-apk
 
@@ -133,10 +133,11 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "${ANDROID_KEYSTORE_B64:-}" ]; then
-            echo "::warning title=产物未签名::缺少 ANDROID_KEYSTORE_B64，APK 将无法直接安装"
-            exit 0
+          if [[ -z "$ANDROID_KEYSTORE_B64" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::Release 需要完整签名配置，未生成未签名安装包"
+            exit 1
           fi
+          umask 077
           echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/nexus-release.jks
           printf 'keyAlias=%s\npassword=%s\nstoreFile=/tmp/nexus-release.jks\n' \
             "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
@@ -148,18 +149,24 @@ jobs:
           set -e
           # 这里直接用 npx tauri 而不是 package.json 的 app:android ——
           # 后者已经把 --target aarch64 写死了，再传一次会撞参数。
-          if [ "$BUILD_TYPE" = "debug" ]; then
-            npx tauri android build --target aarch64 --debug
-          elif [ "$ABI" = "universal" ]; then
-            npx tauri android build --apk
-          else
-            npx tauri android build --target aarch64 --apk
-          fi
+          args=(--apk)
+          if [ "$ABI" = "arm64" ]; then args+=(--target aarch64); fi
+          if [ "$BUILD_TYPE" = "debug" ]; then args+=(--debug); fi
+          npx tauri android build "${args[@]}"
 
-      - name: 列出产物
+      - name: 核验安装包签名及架构
         run: |
-          find src-tauri/gen/android/app/build/outputs -name '*.apk' -o -name '*.aab' | while read -r f; do
-            echo "$(du -h "$f" | cut -f1)  $f"
+          set -euo pipefail
+          shopt -s globstar nullglob
+          packages=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
+          (( ${#packages[@]} )) || { echo "::error::缺少 APK"; exit 1; }
+          expected=arm64-v8a
+          if [ "$ABI" = "universal" ]; then expected="arm64-v8a armeabi-v7a x86 x86_64"; fi
+          for apk in "${packages[@]}"; do
+            "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+            actual=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $3 ~ /[.]so$/ {print $2}' | LC_ALL=C sort -u | paste -sd ' ' -)
+            echo "$(du -h "$apk" | cut -f1) $apk [$actual]"
+            [[ "$actual" == "$expected" ]] || { echo "::error::APK 架构与所选目标不符"; exit 1; }
           done
 
       - name: 上传产物

@@ -763,7 +763,7 @@ ${GENERATED_META_MARKER}
 
 使用配对响应的 URL 和 \`Authorization: Bearer <token>\` 连接标准 MCP Streamable HTTP。PocketBase 是权威数据源。配对码由拥有者在「设置 → Agent 接入」生成，十分钟内可兑换一次。长期凭据存进客户端的安全凭据库。
 
-先刷新 \`tools/list\`。独立接入只发现当前能力和部署域允许的工具，具体参数与计划仍要通过服务端校验。仓库的 \`${toolListPath}\` 是离线工具说明。旧共享桥只用于既有兼容连接，新客户端用各自的配对凭据。
+先刷新 \`tools/list\`。独立接入默认展示已授权的常用工具。单独创建笔记、待办、查询账本或直接建联时若缺少工具，请在 \`tools/list\` 的 \`params._meta\` 中传 \`{"workhub/catalog":"full"}\`，或在 MCP 地址末尾加 \`?catalog=full\` 后重连。不要为单独操作虚构活动。完整清单仍按当前能力和部署域过滤，参数与计划由服务端核验。仓库的 \`${toolListPath}\` 是离线工具说明。旧共享桥只用于既有兼容连接，新客户端用各自的配对凭据。
 
 ## 写入、确认与重试
 
@@ -811,7 +811,7 @@ function collectToolSkills() {
 function siteFromCred(cred) {
   const u = cred?.url ?? ''
   if (!u) return ''
-  return u.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:').replace(/\/relay\/?$/, '')
+  return httpBaseFromRelayUrl(u).replace(/\/relay$/, '')
 }
 
 /** relay 的 ws(s) 地址 → 同路径的 http(s) 基址（设备授权走普通 HTTP） */
@@ -819,6 +819,8 @@ export function httpBaseFromRelayUrl(url) {
   return String(url ?? '')
     .trim()
     .replace(/^ws(s?):/i, 'http$1:')
+    // 目录选项只属于 MCP 连接。配对和设备授权必须继续请求原路径。
+    .replace(/[?#].*$/, '')
     .replace(/\/+$/, '')
 }
 
@@ -911,7 +913,7 @@ function renderPrompt({ site = 'https://<你的站点>' } = {}) {
     '脚本未识别的客户端不会被自动修改：请在该设备上安全兑换并保存 token，再按该客户端文档配置 Authorization: Bearer。',
     '确认连接后，在客户端重新加载 MCP 并调用 tools/list 检查当前工具清单。',
     '',
-    '独立凭据的 tools/list 按本次授权与部署域列出可用工具。服务端继续核对实际入参和计划范围。',
+    '独立凭据的 tools/list 默认展示常用工具。需要完整的已授权目录时，在 MCP 地址末尾加 ?catalog=full 后重连。服务端继续核对实际入参和计划范围。',
     '普通中高风险写操作用返回的 confirmHint.args 调用 confirm_preview。个人命令走 preview_* → 用户确认 → confirm_preview → commit_operation。',
     '低风险直写首次调用须提供稳定 requestId 与 generation；中/高风险首次预览如由服务端补齐上下文，后续必须沿用返回值。个人助手 preview_* 按 schema 显式携带请求上下文。结果未知时查原回执或按原参数重试，不换请求号重录。',
     '共享浏览器桥只是旧兼容路径；标准 HTTP MCP 不要求网页常开。',

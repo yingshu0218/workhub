@@ -4,7 +4,8 @@ import 'fake-indexeddb/auto'
 const { request } = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('@/platform/request', () => ({ clientRequest: request }))
 import { db } from '@/db/db'
-import { activateClientSession, clientSession } from '@/storage/clientSession'
+import { activateClientSession, clientSession, suspendClientSession } from '@/storage/clientSession'
+import { exportBusinessCopy } from '@/storage/clientExport'
 import { applyClientReceipt, publishMirror, MIRROR_CURSOR } from '@/storage/clientMirror'
 import { pullClientChanges, startClientSync } from '../clientSync'
 let n = 0
@@ -137,4 +138,148 @@ it('修复快照保留删除登记，已覆盖水位的晚回执不能复活缺�
     changes: [{ table: 'customers', id: 'newer', row: row('newer', 1) }],
   })
   expect(await db.customers.get('newer')).toBeTruthy()
+})
+
+function holdBatch() {
+  let release!: (response: unknown) => void
+  const started = new Promise<void>((ready) => {
+    request.mockImplementationOnce(() => {
+      ready()
+      return new Promise((resolve) => { release = resolve })
+    })
+  })
+  return { started, reply: (response: unknown) => release(response) }
+}
+
+it('后台增量期间并发重建和导出只补一轮快照，包含本地遗漏且服务器未修改的记录', async () => {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  await db.meta.put({ key: MIRROR_CURSOR, value: 'before' })
+  const delta = holdBatch()
+  const sync = pullClientChanges()
+  await delta.started
+  const rebuild = pullClientChanges(true)
+  const copy = exportBusinessCopy()
+  const full = holdBatch()
+  delta.reply({ ...batch([], true, 'after-delta'), mode: 'delta' })
+  await sync
+  await full.started
+  expect(request.mock.calls.map(([, body]) => body.mode)).toEqual(['delta', 'snapshot'])
+  expect(request.mock.calls[1][1]).not.toHaveProperty('cursor')
+  expect((await db.meta.get(MIRROR_CURSOR))?.value).toBe('after-delta')
+  const missing = row('server-only', 1)
+  full.reply(batch([{ table: 'customers', id: missing.id, row: missing }]))
+  await rebuild
+  expect((await copy).data.customers).toEqual([missing])
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('增量结束后快照失败必须中止导出，不能把增量结果当作全量副本', async () => {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  await db.meta.put({ key: MIRROR_CURSOR, value: 'before' })
+  const delta = holdBatch()
+  const sync = pullClientChanges()
+  await delta.started
+  const copy = exportBusinessCopy()
+  request.mockRejectedValueOnce(new Error('SNAPSHOT_FAILED'))
+  delta.reply({ ...batch(), mode: 'delta' })
+  await sync
+  await expect(copy).rejects.toThrow('SNAPSHOT_FAILED')
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('首轮自动快照可被强制重建复用', async () => {
+  const first = holdBatch()
+  const sync = pullClientChanges()
+  await first.started
+  const rebuild = pullClientChanges(true)
+  first.reply(batch())
+  await Promise.all([sync, rebuild])
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
+it('退出后以同一身份重新登录，不再接收上个连接的同步及排队修复请求', async () => {
+  const session = clientSession()!
+  await db.meta.put({ key: MIRROR_CURSOR, value: 'before' })
+  const delta = holdBatch()
+  const sync = pullClientChanges()
+  await delta.started
+  const rebuild = pullClientChanges(true)
+  suspendClientSession()
+  activateClientSession(session.owner, session.generation, session.schema)
+  request.mockResolvedValueOnce(batch([], true, 'new-login'))
+  await pullClientChanges(true)
+  delta.reply({ ...batch([], true, 'old-login'), mode: 'delta' })
+  await Promise.all([
+    expect(sync).rejects.toThrow('SESSION_CHANGED'),
+    expect(rebuild).rejects.toThrow('SESSION_CHANGED'),
+  ])
+  expect(request).toHaveBeenCalledTimes(2)
+  expect((await db.meta.get(MIRROR_CURSOR))?.value).toBe('new-login')
+})
+
+it('脱敏回执不把同源流水和待办误标为永久删除，全量导出只含仍有效的权威行', async () => {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  const s = clientSession()!
+  const activity = { id: 'source', rev: 1, title: 'erased source', deleted: 0 }
+  const payment = { id: 'payment', rev: 1, amountMinor: 10000, deleted: 0 }
+  const todo = { id: 'todo', rev: 1, title: 'follow up', deleted: 0 }
+  const old = [
+    { table: 'activities', id: activity.id, row: activity },
+    { table: 'transactions', id: payment.id, row: payment },
+    { table: 'todos', id: todo.id, row: todo },
+  ]
+  await publishMirror(old, s, 'low', false, undefined, 1)
+  await db.meta.put({ key: 'query:source', value: activity })
+  await applyClientReceipt({
+    generation: s.generation, sequence: 2,
+    changes: old.map(({ table, id }) => ({ table, id, row: null, redacted: true })),
+  })
+  expect(await db.meta.get('query:source')).toBeUndefined()
+  expect(await db.meta.get('purged:transactions/payment')).toBeUndefined()
+  expect(await db.meta.get('purged:todos/todo')).toBeUndefined()
+  await applyClientReceipt({ generation: s.generation, sequence: 3, changes: old })
+  expect(await db.activities.get(activity.id)).toBeUndefined()
+  expect(await db.transactions.get(payment.id)).toBeUndefined()
+  request.mockResolvedValueOnce(batch(old.slice(1)))
+  const copy = await exportBusinessCopy()
+  expect(copy.data.transactions).toEqual([payment])
+  expect(copy.data.todos).toEqual([todo])
+  expect(copy.data.activities).toEqual([])
+  expect(JSON.stringify(copy)).not.toContain('erased source')
+  await applyClientReceipt({ generation: s.generation, sequence: 3, changes: old })
+  expect(await db.activities.get(activity.id)).toBeUndefined()
+})
+
+it('脱敏前发出的增量不得回填，重拉后按当前权威结果分别确认删除和补齐', async () => {
+  const s = clientSession()!
+  await publishMirror([], s, 'low', false, undefined, 1)
+  const pending = holdBatch()
+  const syncing = pullClientChanges()
+  await pending.started
+  const payment = { table: 'transactions', id: 'pay', row: row('pay', 1) }
+  const event = { table: 'activities', id: 'act', row: row('act', 1) }
+  await applyClientReceipt({
+    generation: s.generation, sequence: 2,
+    changes: [payment, event].map(({ table, id }) => ({ table, id, row: null, redacted: true })),
+  })
+  pending.reply({ ...batch([payment, event]), mode: 'delta', watermark: 3 })
+  await expect(syncing).rejects.toThrow('SYNC_RESTART_REQUIRED')
+  expect(await db.activities.get('act')).toBeUndefined()
+  expect((await db.meta.get(MIRROR_CURSOR))?.value).toBe('low')
+  request.mockResolvedValueOnce({ ...batch([payment, { ...event, row: null }]), mode: 'delta' })
+  await pullClientChanges()
+  expect(await db.transactions.get('pay')).toEqual(payment.row)
+  expect(await db.meta.get('purged:activities/act')).toBeTruthy()
+  expect(await db.meta.get('purged:transactions/pay')).toBeUndefined()
+})
+
+it('旧永久清理登记来源不明且与快照冲突时中止导出，保留登记和原游标', async () => {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+  await db.meta.put({ key: 'purged:transactions/ambiguous', value: true })
+  await db.meta.put({ key: MIRROR_CURSOR, value: 'before' })
+  request.mockResolvedValueOnce(batch([{ table: 'transactions', id: 'ambiguous', row: row('ambiguous', 2) }]))
+  await expect(exportBusinessCopy()).rejects.toThrow('MIRROR_PURGE_CONFLICT')
+  expect(await db.transactions.get('ambiguous')).toBeUndefined()
+  expect(await db.meta.get('purged:transactions/ambiguous')).toBeTruthy()
+  expect((await db.meta.get(MIRROR_CURSOR))?.value).toBe('before')
 })

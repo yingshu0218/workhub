@@ -145,7 +145,7 @@ export class ConfirmTokenStore {
  *
  * @param {object} opts
  * @param {string} opts.token  接入 token（必须匹配，否则 initialize/tools 一律拒绝）
- * @param {(principal:object|undefined) => Promise<Array<{name:string, description?:string, risk?:string, domain?:string, inputSchema?:object}>>} opts.listTools
+ * @param {(principal:object|undefined, fullCatalog:boolean) => Promise<Array<{name:string, description?:string, risk?:string, domain?:string, inputSchema?:object}>>} opts.listTools
  *        当前已核验身份的工具清单
  * @param {(name:string, args:object, meta:object) => Promise<{ok:boolean, data?:unknown, error?:string}>} opts.callTool
  *        转发给浏览器 agentOps 执行
@@ -201,6 +201,7 @@ export function createMcpRouter({
         // 永远不会来的通知，从而不刷新工具清单 —— 虚报能力比不声明更糟。
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'workhub-agentops-relay', version: '0.1.0' },
+        instructions: '默认展示常用工具。单独新建笔记、待办或查询账本等操作如需更多工具，在 tools/list 的 params._meta 中传 {"workhub/catalog":"full"}，或在 MCP 地址末尾加 ?catalog=full 后重连。',
     }
   }
 
@@ -250,7 +251,7 @@ export function createMcpRouter({
         // Agent 一调 `tools/list` 就把**整个站点**一起打崩，且 Agent 侧只看到连接断开。
         let tools
         try {
-          tools = await listTools(principal)
+          tools = await listTools(principal, ctx.fullCatalog === true || params?._meta?.['workhub/catalog'] === 'full')
         } catch (e) {
           log(`[relay] listTools 失败：${e?.message ?? e}`)
           return rpcError(id, -32001, `工具清单不可用：${e?.message ?? String(e)}`)
@@ -351,6 +352,6 @@ export function createMcpRouter({
   }
 
   // HTTP 宿主已从同一请求的 Authorization 验证凭据。每条消息只共享这次的核验结果。
-  const handleVerifiedHttp = (msg, principal) => handle(msg, { authed: true, principal }, true)
+  const handleVerifiedHttp = (msg, principal, fullCatalog = false) => handle(msg, { authed: true, principal, fullCatalog }, true)
   return { handle, handleVerifiedHttp, issueConfirm, confirmStore, token }
 }

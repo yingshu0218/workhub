@@ -69,7 +69,7 @@ import { WsConnection } from './ws-server.mjs'
  *   ⚠️ 回调必须自己做校验（serve.mjs 用 PB auth-refresh），relay 不 import 业务代码。
  * @param {(req: import('node:http').IncomingMessage, details: {code: string}) => Promise<{token: string, credentialId: string, name?: string}>} [opts.redeemAgentCredential]
  *   宿主注入：短码兑换独立 Agent 凭据；该路径没有共享 token 回退。
- * @param {{ listTools: (principal?:object)=>Array, callTool: (name:string, args:unknown)=>Promise<{ok:boolean,data?:object,error?:string}>, handles: (name:string)=>boolean }} [opts.serverExecutor]
+ * @param {{ listTools: (principal?:object, fullCatalog?:boolean)=>Array, callTool: (name:string, args:unknown)=>Promise<{ok:boolean,data?:object,error?:string}>, handles: (name:string)=>boolean }} [opts.serverExecutor]
  *   命中 `handles(name)` 的工具由服务端执行器转交 PB。独立凭据只发现和使用服务端工具，
  *   有可确认写入时返回取票工具。共享兼容会合并仍可用的浏览器工具，重名由服务端优先执行。
  * @returns {RelayHandle}
@@ -198,8 +198,8 @@ export function createRelay({
     // 浏览器离线语义（P2 起）：有服务端工具 → 清单照常返回（读工具 7×24 可用）；
     // 无服务端工具且浏览器离线 → listTools 内显式抛错转 -32001（与既有口径一致）。
     isBrowserOnline,
-    listTools: async (principal) => {
-      const serverTools = serverExecutor?.listTools(principal) ?? []
+    listTools: async (principal, fullCatalog) => {
+      const serverTools = serverExecutor?.listTools(principal, fullCatalog) ?? []
       if (principal?.agentKey) {
         // 空清单也是已核验凭据的有效结果；独立 Agent 不访问兼容浏览器连接。
         return serverTools.some(tool => tool.risk === 'medium' || tool.risk === 'high')
@@ -369,7 +369,7 @@ export function createRelay({
 
     if (role === null) {
       // MCP Agent 端点：走标准 MCP 路由；鉴权在 initialize（accessToken）
-      const ctx = { authed: false }
+      const ctx = { authed: false, fullCatalog: url.searchParams.get('catalog') === 'full' }
       let inFlight = 0
       conn.on('message', async (raw) => {
         if (inFlight >= 16) { conn.close(); return }
@@ -830,7 +830,8 @@ export function createRelay({
       return
     }
     // 每个 HTTP 请求独立核验 bearer，batch 中的消息沿用本次身份。
-    const once = m => router.handleVerifiedHttp(m, principal)
+    const fullCatalog = url.searchParams.get('catalog') === 'full'
+    const once = m => router.handleVerifiedHttp(m, principal, fullCatalog)
     if (Array.isArray(msg)) {
       const out = (await Promise.all(msg.map(once))).filter(Boolean)
       if (!out.length) {

@@ -45,8 +45,7 @@ services:
       TZ: Asia/Shanghai
       # 容器对外唯一端口（入口脚本据此监听；与上面的端口映射保持一致）
       PUBLIC_PORT: "8790"
-      # Agent 桥的接入 token。生产必须显式给 —— 缺省是随机生成，
-      # 那样每次重建容器都会换掉，已接入的 Agent 全部失效。
+      # Compose 要求为旧共享桥显式提供稳定值。独立 Agent 的配对凭据各自管理。
       WORKHUB_RELAY_TOKEN: ${WORKHUB_RELAY_TOKEN:?WORKHUB_RELAY_TOKEN 必须显式提供（≥16 位）}
       # ── 超管凭据（页面首启引导的硬依赖）──
       # `/setup/status` 与 `/setup/user` 都要用它（users.createRule 是 Locked，页面建不出账号）。
@@ -70,9 +69,8 @@ services:
       WORKHUB_ADMIN_PASSWORD: ${WORKHUB_ADMIN_PASSWORD:-}
       WORKHUB_ADMIN_BOOTSTRAP: ${WORKHUB_ADMIN_BOOTSTRAP:-}
       # ── 清库重走引导 ──
-      # **正常部署不需要配这两项**：镜像内置一次性令牌，旧数据卷在首次启动时自动清库一次，
-      # 之后容器重建、升级、同版本重启都不会再动数据（见 entrypoint.mjs#FRESH_START_TOKEN）。
-      #
+      # 正常部署、换机或升级请保持两项为空。入口保留已有库，缺少兼容标记也只会补齐标记。
+      # 恢复卷先按 README 完成隔离核对。清库和恢复不可并用。
       # 下面两个变量是给「已经初始化过、但想立刻再来一次」用的手动通道，两个**都**要给才生效。
       # ⚠️ 不可恢复。执行完**立刻**把这两行去掉，否则每次重启都会清库。
       WORKHUB_RESET: ${WORKHUB_RESET:-}

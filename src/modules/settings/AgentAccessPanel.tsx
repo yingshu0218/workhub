@@ -160,11 +160,30 @@ export default function AgentAccessPanel() {
 
   useEffect(() => {
     if (!issue) return
-    const update = () => setSecondsLeft(Math.max(0, Math.ceil((issue.expiresAt - Date.now()) / 1000)))
+    let nextRefresh = Date.now() + 5000
+    const update = () => {
+      const now = Date.now()
+      const left = Math.max(0, Math.ceil((issue.expiresAt - now) / 1000))
+      if (!left) {
+        setPair(current => current.issue?.id === issue.id ? { ...EMPTY_PAIR, notice: PAIR_UNAVAILABLE } : current)
+        return
+      }
+      if (document.visibilityState === 'hidden') return
+      setSecondsLeft(left)
+      // 只在等待兑换时复用倒计时。不要打断手动刷新或覆盖用户翻开的历史页。
+      if (now >= nextRefresh && navigator.onLine && !listRequests.current?.controller && items.length <= 100) {
+        nextRefresh = now + (left > 540 ? 5000 : 30000)
+        void refreshList()
+      }
+    }
     update()
     const timer = window.setInterval(update, 1000)
-    return () => window.clearInterval(timer)
-  }, [issue])
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [issue, items.length, refreshList])
 
   async function createPair() {
     if (busy || pairSupported !== true || !name.trim() || caps.length === 0) return
@@ -247,6 +266,9 @@ export default function AgentAccessPanel() {
         <div className="rounded-lg bg-surface-container-low p-3 text-sm">
           <p>标准 MCP 地址</p>
           <p className="break-all font-mono">{mcp || '请先配置站点地址'}</p>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            默认展示常用工具。需要完整的已授权工具时，在 MCP 地址末尾加 <code>?catalog=full</code> 后重连，无需重新配对。
+          </p>
         </div>
         <label className="block space-y-1">
           <span className="text-sm font-medium">接入名称</span>

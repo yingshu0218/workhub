@@ -64,7 +64,12 @@ npm run agent:setup -- --url wss://<站点>/relay --credential-id <credentialId>
 
 独立接入每次刷新 `tools/list` 都会核验本次凭据，并按能力和部署域筛选。只有 `todo:read` 时可见 `query_tasks`、`search_activities`、`get_record`、`query_graph`、`resolveEntity`，调用时仍须使用该凭据获准的记录类型和范围。有可确认写入时清单才包含 `confirm_preview`。`docs/skills/` 提供完整离线目录。遇到 `FORBIDDEN` 时由拥有者在「设置 → Agent 接入」核对授权。
 
-部署全开时，现行全域独立凭据可见 48 项（含 `confirm_preview`），加上历史 `habit:read` 可见 49 项。仅授予待办读取时可见 5 项。
+全域独立凭据默认展示 20 项，覆盖查询、实体识别、预览、取票、提交和撤回。直接新建笔记或待办、查账本和使用 `link_link` 等专用工具时，如果当前清单没有该工具，可按以下任一种方式打开完整目录。不要为单独操作编造活动。
+
+- 客户端允许传参时，向 `tools/list` 传 `{"params":{"_meta":{"workhub/catalog":"full"}}}` 中的 `params` 对象。下一次不传该选项即恢复默认。
+- 固定配置的客户端可将地址改为 `/relay/mcp?catalog=full` 后重连。仓库安装器也兼容 `/relay?catalog=full` 形式的 WebSocket 地址。使用原凭据即可。
+
+完整目录在当前全域权限下为 48 项，另有历史 `habit:read` 时为 49 项。仅授予待办读取时两种模式都为 5 项。切换目录不会授予新权限、刷新票据或改变旧调用的参数。
 
 旧提交名 `commit_capture`、`commit_amend`、`commit_undo`、`commit_merge`、`commit_delete`、`commit_purge` 均迁移到 `commit_operation`。升级前的待确认计划可以原参数和请求上下文重取同一预览，获取新的提交提示。按 `preview_*` 返回的实际风险说明影响，取得用户确认后，原样转交 `confirmHint.args` 取票。提交结果未知时，沿用原客户端、`requestId`、`generation` 和 `previewId` 重试 `commit_operation`，只核对已提交回执。
 

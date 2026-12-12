@@ -19,7 +19,7 @@ import {
   todoStatusLabel,
 } from './domain'
 import { todoPriorityLabel, todoPriorityTone } from './priority'
-import { useTodoLists, useTodoListIdOf } from './hooks'
+import { useIndependentTodoCustomers, useTodoLists, useTodoListIdOf } from './hooks'
 
 /**
  * 待办详情抽屉（**自 TodoPage.tsx 拆出** · 审计 C-7 · 2026-10-21）
@@ -50,6 +50,7 @@ export function TodoDetailDrawer({
   // 归属已迁 links（v16 member）：Map<todoId, listId> 索引代替行字段
   const listIdOf = useTodoListIdOf()
   const customers = useCollection<Customer>('customers')
+  const independentCustomers = useIndependentTodoCustomers(todo, customers)
   const projects = useCollection<Project>('projects')
   const transactions = useCollection<Transaction>('transactions')
   const navigate = useNavigate()
@@ -200,11 +201,16 @@ export function TodoDetailDrawer({
                 ? (listNameOf(lists, listIdOf.get(todo.id)!) ?? '已删除')
                 : '未归入清单'}
             </TodoDetailField>
-            <TodoDetailField label="关联客户">
+            <TodoDetailField label={independentCustomers.length ? '主要关联客户' : '关联客户'}>
               {todo.customerId
                 ? (customerLabelOf(customers, todo.customerId) ?? '已删除')
                 : '未关联'}
             </TodoDetailField>
+            {independentCustomers.length > 0 && (
+              <TodoDetailField label="独立关联客户">
+                {independentCustomers.map(c => c.label).join('、')}
+              </TodoDetailField>
+            )}
             <TodoDetailField label="所属项目">
               {todo.projectId
                 ? (projectLabelOf(projects, todo.projectId) ?? '已删除')

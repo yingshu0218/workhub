@@ -11,7 +11,7 @@ docker.cnb.cool/blueteam0715/workhub:<短提交SHA>      # 对应某个提交（
 docker.cnb.cool/blueteam0715/workhub:v1.2.2          # 打 v* tag 时产的固定版本
 ```
 
-仓库已设为**公开**，Docker 制品的可见性随仓库公开 —— **`docker pull` 无需登录**，服务器上不需要保存任何凭据。
+部署前先确认有权限拉取对应提交的镜像。遇到 401 时核实制品库的登录状态和权限。
 
 ## 怎么跑
 
@@ -34,7 +34,7 @@ docker run -d --name workhub \
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `PUBLIC_PORT` | `80` | **容器对外唯一端口**（容器内由入口脚本做同源路由） |
-| `WORKHUB_RELAY_TOKEN` | 随机 | Agent 桥的接入 token。**生产必须显式给**，否则每次重建都换 |
+| `WORKHUB_RELAY_TOKEN` | Compose 要求显式提供 | 仅用于共享兼容桥。直接运行站点时未设置则优先读取卷内文件，首次生成后持久保存。独立 Agent 使用各自的配对凭据。 |
 | `PB_SUPERUSER` / `PB_SUPERUSER_PASSWORD` | 空 | 两者**同时提供**时，启动前自动 `superuser upsert`（幂等）。⚠️ 这两项是页面首启引导的硬依赖（`users.createRule` 是 Locked，页面建不出账号），但**留空也能用** —— 缺失时 entrypoint 自动生成随机凭据并落盘到数据卷 `.workhub-superuser`（0600），密码不写日志、不下发页面 |
 | `PB_IMPORT_COLLECTIONS` | `0` | 设 `1` 时，**仅当 `collections.json` 里声明的集合一个都不存在**（= 全新空库）才导入 |
 | `PB_DATA_DIR` | `/data/pb_data` | PB 数据库目录 —— **必须挂卷**，否则重建即丢数据 |
@@ -42,7 +42,8 @@ docker run -d --name workhub \
 | `PORT` / `HOST` | `9001` / `127.0.0.1` | 内部 serve.mjs 的端口/地址（不对外） |
 | `WORKHUB_ADMIN_USER` / `WORKHUB_ADMIN_PASSWORD` | 空 / 空（compose 默认） | **兜底管理员**（2026-12-07 起需配合下一项才生效）。`users.createRule` 是 Locked，只能由服务端建 |
 | `WORKHUB_ADMIN_BOOTSTRAP` | 空 | 设 `1` 时才按上面两项建号。**默认不建** —— env 建号会让 `users` 非空，页面首启引导随即不出现，用户永远没机会自己设账号密码与工作空间名。留着账号密码但不给这个开关**不会**建号，也**不会**挡引导 |
-| `WORKHUB_RESET` / `WORKHUB_RESET_CONFIRM` | 空 / 空 | **手动清库**（已初始化过、想立刻再来一次）。两个都要给：`WORKHUB_RESET=1` + `WORKHUB_RESET_CONFIRM=DELETE-ALL-DATA`。缺一即忽略（防 compose 残留误触）。⚠️ 不可恢复，执行完**立刻**去掉这两行。**日常部署不需要配** —— 旧数据卷由镜像内置的一次性令牌自动清库一次（见下文「方式一」） |
+| `WORKHUB_RESET` / `WORKHUB_RESET_CONFIRM` | 空 / 空 | **手动清库**。仅当确实要放弃全部业务数据时临时同时配置两项。执行后立刻移除两项并重建容器，以免再次清库。 |
+| `WORKHUB_RESTORE_REVIEWED` | 空 | 隔离恢复核对通过后才能显式传给入口进程，默认 Compose 配置不会转发此变量。 |
 
 ### 卷
 
@@ -77,31 +78,29 @@ docker run -d --name workhub \
 - 与 `WORKHUB_ADMIN_USER/PASSWORD` **不冲突，但前者优先**：只有额外给了 `WORKHUB_ADMIN_BOOTSTRAP=1`
   才会先建出账号，首启引导随即不再出现。二者取一的建议见上一节环境变量表。
 
-### 清空数据、重走引导
+## 升级与隔离恢复
 
-判据是「`users` 为空」，所以要重走引导就得把库清干净。
+空卷在首次启动时自动初始化。已有卷升级时保留数据库、附件和改密标记。卷根的
+`.workhub-fresh-start` 仅用于兼容旧镜像，缺失或过期时自动补齐。标记路径异常、
+无法读取或写入时入口会报错退出。升级前请保留完整冷备份。
 
-## 方式一：拉新镜像即可（零手工操作，2026-12-07）
+**不要把隔离恢复目录交给仍会自动清库的旧镜像（包括 12 月 8 日部署的版本）。** 旧入口可能把缺少卷根标记的
+恢复目录当作旧卷清空。请使用带恢复保护的新版入口，核对镜像版本后再挂载。
 
-```bash
-cd /opt/workhub
-sudo docker compose pull && sudo docker compose up -d
-sudo docker logs -f workhub   # 看到「清库完成」与「站点已就绪」后 Ctrl-C
-```
+1. 运行 `pb_setup/snapshot.py restore --source <备份目录> --target <空目录> --isolated`。
+   目标对应 `PB_DATA_DIR`，脚本写入 `RESTORE_REVIEW_REQUIRED` 并轮换数据世代。
+2. 保持环境隔离，核对恢复点、附件、恢复点以后的操作、外部删除登记和未提交草稿。
+   入口会在任何卷写入前拒绝启动并返回非零退出码。重置开关不能跳过核对。
+3. 核对通过后，留存核对记录并归档移走该次恢复标记。也可在已核对的隔离环境中仅为本次启动
+   向入口进程传入 `WORKHUB_RESTORE_REVIEWED=1`，标记仍然保留。移除变量后再次启动仍需核对。
+   不要将该变量持久化或同时启用 `WORKHUB_RESET`。
+4. 验证数据完整、已删除资料未重新出现、旧世代凭据失效，再开放访问。
 
-镜像内置一次性令牌 `FRESH_START_TOKEN`（`entrypoint.mjs`）。启动时比对数据卷根的
-`.workhub-fresh-start`：令牌不匹配（或标记不存在）→ 判定为旧版数据卷，**自动清库一次**并写入令牌；
-令牌匹配 → **一个字节都不动**。因此：
+## 手动清空业务数据并重走引导
 
-- 拉新镜像部署后直接就是全新产品，不需要改任何配置、不需要删数据卷。
-- 清库只发生一次。之后容器重建、`up -d`、升级到同令牌的镜像，都不会再动数据。
-- 令牌是**显式常量，不读环境变量** —— 部署方改配置时没有能力在不知情下触发不可恢复的删除。
-  只有刻意改这个常量，才会让下一次拉取镜像的实例清库。
-
-清库范围刻意保守：只删 `pb_data` 与 `.admin-initialized`。**不删**迁移目录（那是代码）、
-**不删** `relay-token`（删了已接入的 Agent 会全部失效）、**不删** `.workhub-superuser`。
-
-## 方式二：手动开关（已初始化过、想立刻再来一次）
+**不可恢复。** 只有在已经核验备份且确实要清空全部业务数据时才使用。
+双变量确认后会删除 `pb_data` 和同级的 `.admin-initialized`，保留迁移目录、
+`relay-token` 和 `.workhub-superuser`。独立 Agent 授权位于数据库内，清库后需要重新配对。
 
 ```bash
 cd /opt/workhub
@@ -152,10 +151,10 @@ sudo docker compose up -d
 | 容器起来但页面 404 | `/app/dist/index.html` 缺失 → 镜像构建有问题，去看 CNB 构建日志 |
 | `/api/health` 502 | PocketBase 没起来 → 看容器日志里 `[entry]` 与 PB 自己的输出 |
 | 页面能开但数据全空、控制台 404 | `/api` 没被代理到 PB → 确认用的是本入口（而不是直接把 `serve.mjs` 当 entrypoint） |
-| 每次重建都要重新配 Agent 桥 | `WORKHUB_RELAY_TOKEN` 没显式设置（缺省是随机生成） |
+| 重建后 Agent 接入异常 | 核对卷挂载、数据世代、凭据撤销状态及服务端执行器。旧共享桥还需检查共享配置是否改变。 |
 | 重建后数据没了 | `/data` 没挂卷 |
 | **站点能开，但一张业务表都没有**（`/api/collections` 里只有 `users`） | 首启空库判据被 PB 自建的 `users` 集合误判 → 补救步骤见 `docs/Docker镜像构建与部署.md` §5.3 |
-| `docker pull` 报 **401 Unauthorized** | 机器上 `config.json` 里的凭据**已失效**（发出后不会回退匿名）→ 重新 `-u cnb` 登录；别去查仓库可见性 |
+| `docker pull` 报 **401 Unauthorized** | 核对制品库访问权限和登录有效期，使用有拉取权限的账号重新登录。 |
 | 用 `curl -H 'Host: …' https://127.0.0.1/...` 测站点得到 404 | 该写法**只改 HTTP 头、不改 TLS 的 SNI**，nginx 按 SNI 路由到了默认 server → 要用真域名测 |
 
 ## 为什么手机端（Tauri）不在这个镜像里

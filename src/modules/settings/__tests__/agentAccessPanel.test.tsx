@@ -53,6 +53,7 @@ const active = {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -153,4 +154,25 @@ it('只有当前列表响应可以结束正在显示的独立配对码', async (
   await pages[4].response.reply({ items: [redeemed], truncated: false, nextOffset: null })
   expect(screen.queryByRole('textbox', { name: '一次性配对码' })).toBeNull()
   expect(screen.getByText(/服务器已记录短码兑换/)).toBeTruthy()
+})
+
+it('可见页面等待兑换时自动收起用过的短码，之后停止刷新', async () => {
+  const { pages, preparePair } = mockRequests()
+  render(<AgentAccessPanel />)
+  await pages[0].response.reply({ items: [], truncated: false, nextOffset: null })
+  fireEvent.change(screen.getByRole('textbox', { name: '接入名称' }), {
+    target: { value: '等待兑换' },
+  })
+  const generate = screen.getByRole('button', { name: '生成一次性配对码' }) as HTMLButtonElement
+  await waitFor(() => expect(generate.disabled).toBe(false))
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  fireEvent.click(generate)
+  await preparePair.reply({ id: active.id, code: 'SYNTHETIC', expiresAt: Date.now() + 600_000 })
+  await pages[1].response.reply({ items: [{ ...active, status: 'pending', pairedAt: 0 }], truncated: false })
+  expect(screen.getByRole('textbox', { name: '一次性配对码' })).toBeTruthy()
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  await pages[2].response.reply({ items: [active], truncated: false })
+  expect(screen.queryByRole('textbox', { name: '一次性配对码' })).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(60_000))
+  expect(pages).toHaveLength(3)
 })

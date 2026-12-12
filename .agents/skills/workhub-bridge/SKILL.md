@@ -11,7 +11,7 @@ description: 通过 MCP 操作「寻鸽工作台」的个人数据。适用于�
 
 使用配对响应的 URL 和 `Authorization: Bearer <token>` 连接标准 MCP Streamable HTTP。PocketBase 是权威数据源。配对码由拥有者在「设置 → Agent 接入」生成，十分钟内可兑换一次。长期凭据存进客户端的安全凭据库。
 
-先刷新 `tools/list`。独立接入只发现当前能力和部署域允许的工具，具体参数与计划仍要通过服务端校验。仓库的 `docs/skills/README.md` 是离线工具说明。旧共享桥只用于既有兼容连接，新客户端用各自的配对凭据。
+先刷新 `tools/list`。独立接入默认展示已授权的常用工具。单独创建笔记、待办、查询账本或直接建联时若缺少工具，请在 `tools/list` 的 `params._meta` 中传 `{"workhub/catalog":"full"}`，或在 MCP 地址末尾加 `?catalog=full` 后重连。不要为单独操作虚构活动。完整清单仍按当前能力和部署域过滤，参数与计划由服务端核验。仓库的 `docs/skills/README.md` 是离线工具说明。旧共享桥只用于既有兼容连接，新客户端用各自的配对凭据。
 
 ## 写入、确认与重试
 

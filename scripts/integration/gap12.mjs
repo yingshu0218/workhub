@@ -509,7 +509,7 @@ try {
 
   await test('Agent A and B keep MCP read access and note updates use preview, confirmation, and replay binding', async () => {
     for (const key of [keyA, keyB]) {
-      const tools = await mcp(key, 'tools/list')
+      const tools = await mcp(key, 'tools/list', { _meta: { 'workhub/catalog': 'full' } })
       assert.equal(tools.ok, true)
       assert.ok(tools.data.tools.some((tool) => tool.name === 'note_updateNote'))
       const operations = await goodTool(key, 'list_operations', { limit: 1 })

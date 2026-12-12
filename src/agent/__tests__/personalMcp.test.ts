@@ -133,8 +133,8 @@ afterAll(async () => {
 })
 
 const message = (method: string, params = {}) => ({ jsonrpc: '2.0', id: 1, method, params })
-function post(token: string, body: unknown) {
-  return fetchHttp(base + '/relay/mcp', {
+function post(token: string, body: unknown, suffix = '') {
+  return fetchHttp(base + '/relay/mcp' + suffix, {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -187,11 +187,36 @@ describe('MCP 独立配对发现', () => {
     expect(requests.slice(before)).toHaveLength(1)
   })
 
+  it('常用目录保留预览、确认和恢复入口，完整目录开关逐条生效，不能扩大权限', async () => {
+    const compact = await list('all-domains')
+    expect(compact).toHaveLength(20)
+    const names = compact.map(t => t.name)
+    expect(names).toEqual(expect.arrayContaining([
+      'resolveEntity', 'get_record', 'query_tasks', 'query_finance', 'get_operation', 'list_operations',
+      'confirm_preview', 'commit_operation', 'cancel_operation',
+    ]))
+    expect(names.filter(n => n.startsWith('preview_'))).toHaveLength(6)
+    expect(names).not.toContain('note_createNote')
+    const full = { _meta: { 'workhub/catalog': 'full' } }
+    const batch = await post('all-domains', [message('tools/list', full), { ...message('tools/list'), id: 2 }])
+    const [expanded, normal] = await batch.json()
+    expect(expanded.result.tools).toHaveLength(49)
+    expect(expanded.result.tools.map((t: ListedTool) => t.name)).toContain('note_createNote')
+    expect(normal.result.tools).toEqual(compact)
+    for (const key of ['todo-reader', 'note-reader', 'source-reader']) {
+      const narrow = await post(key, message('tools/list', full), '?catalog=full')
+      const tools = (await narrow.json()).result.tools
+      expect(tools).toEqual(await list(key))
+      expect(tools.some((t: ListedTool) => t.name === 'confirm_preview')).toBe(false)
+    }
+  })
+
   it('配对 HTTP 目录与生成快照逐项一致，写入与取票标记为非只读', async () => {
     const snapshot = JSON.parse(readFileSync(new URL('../../../docs/skills/mcp-tools.json', import.meta.url), 'utf8')) as {
       tools: Array<ListedTool & { events: string[] }>
     }
-    const runtime = await list('all-domains')
+    const response = await post('all-domains', message('tools/list'), '?catalog=full')
+    const runtime: ListedTool[] = (await response.json()).result.tools
     const expected = new Map(snapshot.tools.map(({ events: _events, ...tool }) => [tool.name, tool]))
     expect(runtime).toHaveLength(49)
     expect(runtime.some(t => t.name === 'crm_addRelation')).toBe(false)
@@ -221,6 +246,13 @@ describe('MCP 独立配对发现', () => {
     expect(closed).toContain('query_tasks')
     expect(closed).not.toContain('todo_createTodo')
     expect(closed).not.toContain('commit_operation')
+    const principal = { agentKey: 'fixture', capabilities: issued.get('all-domains'), agentDomains: domains }
+    const writes = serverToolsList({ ...domains, read: false }, principal)
+    expect(writes.length).toBeGreaterThan(0)
+    expect(writes.length).toBeLessThanOrEqual(19)
+    expect(writes.some(t => t.risk !== 'low')).toBe(true)
+    expect(writes.some(t => t.domain === 'read')).toBe(false)
+    expect(serverToolsList({}, principal, true)).toEqual([])
     const shared = serverToolsList(domains)
     expect(shared).toHaveLength(50)
     expect(shared.some(tool => tool.name === 'crm_addRelation')).toBe(true)

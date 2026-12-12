@@ -72,5 +72,6 @@ print(json.dumps({'counts':counts,'synthetic':{'customers':1000,'topics':100,'ac
   const clientSync={limit:200,initial:safe(initialSync),unchanged:safe(idleSync),oneRecord:safe(deltaSync),scope:'真实PB有界HTTP读取；不代表浏览器绘制或Android真机性能'}
   const report={dataset,hardware,results,clientSync,targets:{queryP95ms:500,commitP95ms:1000},passed:results.every(r=>r.p95ms<(r.label==='compound-commit'?1000:500))}
   writeFileSync(join(temp,'scale-report.json'),JSON.stringify(report,null,2));console.log('SCALE_REPORT',JSON.stringify(report))
+  assert.ok(report.passed, '合成负载的 P95 超过目标，详情见 SCALE_REPORT')
   return report
 }

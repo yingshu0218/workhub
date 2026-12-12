@@ -1,6 +1,7 @@
 import { fail, stable, financeTotals, BUSINESS_TABLES, validateRetiredFeatureWrite, type Command, type Row, type Write } from './core'
 import type { Scope } from './scope'
 import { buildLinkId, canonicalEndpoints } from '@/repositories/linkId'
+import { todoCustomerLinks, todoCustomerScope } from '@/repositories/todoCustomerLinks'
 import type { LinkEndpointTable, LinkKind, LinkMeta } from '@/db/types'
 import { LEGACY_PRIORITY_ALIAS, TODO_PRIORITY_LEVELS, normalizeTodoPriority, todoPriorityFullLabel } from '@/modules/todo/priority'
 export { LEGACY_CONTACT_PREFERENCES_ID } from './retiredFeatures'
@@ -108,9 +109,14 @@ class Builder {
     const id = activityLinkId(this.h, from, to, kind, meta)
     const prev = this.get('links', id)
     const evidence = sourceScope && (this.writes.has('activities/' + sourceScope) || this.h.get('activities', sourceScope)) ? sourceScope : undefined
-    const oldMeta = prev?.meta && typeof prev.meta === 'object' ? prev.meta as Record<string, unknown> : {}
+    const todoCustomer = from.table === 'todos' && to.table === 'customers' && kind === 'related'
+    const oldMeta = prev?.meta && typeof prev.meta === 'object' && !(todoCustomer && prev.deleted)
+      ? prev.meta as Record<string, unknown> : {}
     const sourceIds = [...new Set([...strings(oldMeta.sourceActivityIds), ...(typeof oldMeta.sourceActivityId === 'string' ? [oldMeta.sourceActivityId] : []), ...(evidence ? [evidence] : [])])]
     const merged = { ...oldMeta, ...meta, ...(evidence ? { sourceActivityId: evidence, sourceActivityIds: sourceIds.slice(-50) } : {}) }
+    // 再次独立建联或合并联系人时，两种来源会共用同一个确定性 ID，此后不能再随主客户自动解除。
+    if (todoCustomer && prev && !prev.deleted && (oldMeta.sourceKind === 'todo_primary' || meta.sourceKind === 'todo_primary'))
+      Object.assign(merged, { sourceKind: 'explicit' })
     const [f, t] = canonicalEndpoints({ type: from.table as LinkEndpointTable, id: from.id }, { type: to.table as LinkEndpointTable, id: to.id }, kind as LinkKind)
     this.put('links', { id, fromType: f.type, fromId: f.id, toType: t.type, toId: t.id, kind, meta: merged, createdAt: prev?.createdAt || this.h.now, deleted: 0, ...(prev?.deleted ? { restoredAt: this.h.now } : {}) }, sourceScope)
   }
@@ -169,10 +175,17 @@ function capture(b: Builder, d: Record<string, unknown>) {
         if (!Number.isSafeInteger(t.amountMinor) || Number(t.amountMinor) <= 0) fail('MONEY_PRECISION', 'amountMinor 为正整数分')
         const ledger = b.alive('ledgers', requireText(t.ledgerId, '请指定账本', 240))
         if (t.currency !== ledger.currency) fail('CURRENCY_CONFLICT', tid)
-        const candidates = b.h.select('transactions', { where: { ledgerId: ledger.id, type: String(t.type) }, from: at - 86400000, to: at + 86400000, timeField: 'occurredAt', limit: 1001 }).filter(r => !r.deleted && r.amountMinor === t.amountMinor && r.currency === t.currency)
+        // 补记时活动可能晚于收付款数天，查重窗口和最终入账必须共用同一时刻。
+        const occurredAt = t.occurredAt == null ? at : parseTime(t.occurredAt, zone)
+        if (occurredAt > b.h.now + 60000) fail('NOT_OCCURRED', '未来收付款不能作为已发生流水')
+        // 迁移 1794355200 已为旧流水回填整数分与币种。先按金额过滤，避免无关收款挤掉真正的重复项。
+        const candidates = b.h.select('transactions', {
+          where: { ledgerId: ledger.id, type: String(t.type), currency: String(t.currency), amountMinor: Number(t.amountMinor), deleted: 0 },
+          from: occurredAt - 86400000, to: occurredAt + 86400000, timeField: 'occurredAt', projection: 'list', limit: 11,
+        })
         if (candidates.length) duplicateEvidence.push({ key: t.key, candidates: candidates.slice(0, 10).map(r => refOf('transactions', r)), truncated: candidates.length > 10 })
         if (candidates.length && t.duplicateDecision !== 'new') fail('DUPLICATE_REVIEW_REQUIRED', JSON.stringify(duplicateEvidence))
-        b.put('transactions', { id: tid, ledgerId: ledger.id, type: t.type, amountMinor: t.amountMinor, amount: Number(t.amountMinor) / 100, currency: t.currency, summary: requireText(t.summary || a.title, '流水摘要', 240), channel: text(t.channel, 120), status: t.status || '待对账', occurredAt: t.occurredAt == null ? at : parseTime(t.occurredAt, zone), tags: [], note: text(t.note, 2000) }, scope)
+        b.put('transactions', { id: tid, ledgerId: ledger.id, type: t.type, amountMinor: t.amountMinor, amount: Number(t.amountMinor) / 100, currency: t.currency, summary: requireText(t.summary || a.title, '流水摘要', 240), channel: text(t.channel, 120), status: t.status || '待对账', occurredAt, tags: [], note: text(t.note, 2000) }, scope)
       }
       b.link({ table: 'activities', id }, { table: 'transactions', id: tid }, scope, 'related', { sourceKind: 'finance' })
       for (const cid of cids) b.link({ table: 'transactions', id: tid }, { table: 'customers', id: cid }, scope)
@@ -183,7 +196,10 @@ function capture(b: Builder, d: Record<string, unknown>) {
       if (t.existingId) b.alive('todos', tid)
       else b.put('todos', { id: tid, title: requireText(t.title, '承诺内容', 240), desc: text(t.desc, 4000), priority: t.priority || 'none', status: 'todo', dueAt: t.dueAt == null ? null : parseTime(t.dueAt, zone), customerId: cids[0] || null, projectId: pids[0] || null, createdAt: b.h.now, tags: [] }, scope)
       b.link({ table: 'activities', id }, { table: 'todos', id: tid }, scope)
-      for (const cid of cids) b.link({ table: 'todos', id: tid }, { table: 'customers', id: cid }, scope)
+      for (const cid of cids) {
+        const primary = !t.existingId && cid === cids[0]
+        b.link({ table: 'todos', id: tid }, { table: 'customers', id: cid }, scope, 'related', primary ? { sourceKind: 'todo_primary' } : {})
+      }
     }
     for (const r of list(a.records)) { const table = String(r.table), rid = requireText(r.id, '关联对象', 240); if (!['notes', 'attachments'].includes(table)) fail('INVALID_REFERENCE', table); b.link({ table: 'activities', id }, { table, id: rid }, scope, table === 'attachments' ? 'attachment' : 'related') }
     for (const r of list(a.relations, 20)) { const fromId = contacts.get(String(r.fromContactId)) || String(r.fromContactId), toId = contacts.get(String(r.toContactId)) || String(r.toContactId); if (fromId === toId) fail('INVALID_RELATION', '不能关联自身'); b.link({ table: 'customers', id: fromId }, { table: 'customers', id: toId }, scope, 'relation', { label: requireText(r.label, '明确关系语义', 120), category: r.category || 'person', sourceKind: 'explicit' }) }
@@ -198,12 +214,41 @@ const PATCH_FIELDS: Record<string, readonly string[]> = {
   transactions: ['amountMinor', 'summary', 'note', 'status', 'occurredAt', 'ledgerId', 'currency'],
   todos: ['title', 'desc', 'dueAt', 'status', 'priority', 'customerId', 'projectId', 'tags'], notes: ['title', 'markdown', 'projectId', 'tags'],
 }
+function replaceTodoContacts(b: Builder, old: Row, wanted: string[]) {
+  const before = new Set<string>(old.customerId ? [String(old.customerId)] : [])
+  const linked = new Set<string>()
+  for (const link of b.select('links', todoCustomerScope(old.id))) {
+    const target = other(link, 'todos', old.id).id
+    before.add(target)
+    linked.add(target)
+    if (!wanted.includes(target)) {
+      b.put('links', { ...link, deleted: 1, deletedAt: b.h.now }, old.id)
+    } else if (target !== wanted[0] && (link.meta as LinkMeta | undefined)?.sourceKind === 'todo_primary') {
+      // 用户把旧主客户保留为其他联系人，后续改派时应继续保留这条关系。
+      b.put('links', { ...link, meta: { ...(link.meta as LinkMeta), sourceKind: 'explicit' } }, old.id)
+    }
+  }
+  for (const target of wanted) {
+    if (linked.has(target)) b.alive('customers', target)
+    else b.link({ table: 'todos', id: old.id }, { table: 'customers', id: target }, old.id, 'related',
+      target === wanted[0] ? { sourceKind: 'todo_primary' } : {})
+  }
+  return [...before]
+}
 function amend(b: Builder, d: Record<string, unknown>) {
   const changes = list(d.changes, 50)
   if (!changes.length) fail('INVALID_AMEND', '请指定修正对象')
+  // 一次预览的关联扫描基于同一快照，连续修正同一对象会漏掉前一项刚建立的关联。
+  const targets = new Set<string>()
+  const edits = changes.map(change => {
+    const table = String(change.table), id = requireText(change.id, '对象 ID', 240), key = table + '/' + id
+    if (targets.has(key)) fail('DUPLICATE_TARGET', '请将同一对象的修改合并到一项：' + key)
+    targets.add(key)
+    return { table, id, change }
+  })
   const diffs: unknown[] = []
-  for (const change of changes) {
-    const table = String(change.table), id = requireText(change.id, '对象 ID', 240), old = b.alive(table, id), patch = { ...object(change.patch || {}) }
+  for (const { table, id, change } of edits) {
+    const old = b.alive(table, id), patch = { ...object(change.patch || {}) }
     if (change.expectedRev !== old.rev) fail('VERSION_CONFLICT', table + '/' + id)
     for (const field of Object.keys(patch)) if (!PATCH_FIELDS[table]?.includes(field)) fail('INVALID_PATCH', table + '/' + field)
     const zone = String(patch.timeZone || change.timeZone || old.timeZone || 'Asia/Shanghai')
@@ -211,6 +256,8 @@ function amend(b: Builder, d: Record<string, unknown>) {
       if (patch[field] == null) { if (field === 'occurredAt') fail('INVALID_DATE', '发生日期不可清空') }
       else patch[field] = parseTime(patch[field], zone)
     }
+    const contacts = table === 'todos' && change.contactIds !== undefined ? strings(change.contactIds) : undefined
+    if (contacts) patch.customerId = contacts[0] || null
     const next: Row = { ...old, ...patch }
     if(table==='activities' && (Number(next.occurredAt)>b.h.now+60000 || Number(next.occurredUntil)>b.h.now+60000))fail('NOT_OCCURRED','未来计划请记录为待办')
     if (table === 'transactions' && patch.amountMinor !== undefined) { if (!Number.isSafeInteger(patch.amountMinor) || Number(patch.amountMinor) <= 0) fail('MONEY_PRECISION', id); next.amount = Number(patch.amountMinor) / 100 }
@@ -220,13 +267,23 @@ function amend(b: Builder, d: Record<string, unknown>) {
     }
     b.put(table, next, table === 'activities' ? id : undefined)
     diffs.push({ ...refOf(table, old), before: bounded(pick(old, Object.keys(patch))), after: bounded(pick(next, Object.keys(patch))) })
+    if (contacts) {
+      const before = replaceTodoContacts(b, old, contacts)
+      diffs.push({ table, id, relation: 'contactIds', before, after: contacts })
+    } else if (table === 'todos' && old.customerId !== next.customerId) {
+      const { primary, needsPrimary } = todoCustomerLinks(b.select('links', todoCustomerScope(id)), id, old.customerId)
+      if (primary) b.put('links', { ...primary, deleted: 1, deletedAt: b.h.now })
+      if (next.customerId && needsPrimary(String(next.customerId))) {
+        b.link({ table, id }, { table: 'customers', id: String(next.customerId) }, undefined, 'related', { sourceKind: 'todo_primary' })
+      }
+    }
     if (['activities', 'transactions', 'todos'].includes(table)) for (const pair of [['contactIds', 'customers'], ['topicIds', 'projects']]) {
-      if (change[pair[0]] === undefined) continue
+      if (change[pair[0]] === undefined || (table === 'todos' && pair[0] === 'contactIds')) continue
       const wanted = strings(change[pair[0]])
       const existing = b.select('links', { where: { fromType: table, fromId: id, toType: pair[1], kind: 'related' } })
       for (const l of existing) if (!l.deleted && !wanted.includes(String(l.toId))) b.put('links', { ...l, deleted: 1, deletedAt: b.h.now }, id)
       for (const target of wanted) b.link({ table, id }, { table: pair[1], id: target }, id)
-      if (table === 'todos') b.put(table, { ...b.alive(table, id), [pair[0] === 'contactIds' ? 'customerId' : 'projectId']: wanted[0] || null })
+      if (table === 'todos') b.put(table, { ...b.alive(table, id), projectId: wanted[0] || null })
       diffs.push({ table, id, relation: pair[0], before: existing.filter(l => !l.deleted).map(l => l.toId), after: wanted })
     }
   }
@@ -498,10 +555,23 @@ export function financeSelection(h: PersonalHost,d:Record<string,unknown>):Selec
   for(const target of targets){live(h,target.table,target.id);const next=new Set(links(h,target.table,target.id,20000).map(l=>other(l,target.table,target.id)).filter(r=>r.table==='transactions').map(r=>r.id));ids=ids?new Set([...ids].filter(id=>next.has(id))):next}
   return {where,...(ids?{ids:[...ids]}:{}),q:text(d.q,120),from:d.from==null?undefined:parseTime(d.from,String(d.timeZone || 'Asia/Shanghai')),to:d.to==null?undefined:rangeEnd(d.to,String(d.timeZone || 'Asia/Shanghai')),timeField:'occurredAt',sort:'-occurredAt,localId',projection:'list'}
 }
-export function financeRows(h:PersonalHost,d:Record<string,unknown>):Row[]{
-  const rows=h.select('transactions',{...financeSelection(h,d),limit:20001})
-  if(rows.length>20000)fail('LIMIT_EXCEEDED','请缩小财务范围')
-  return rows
+/** 联系人与收支清单共用数据库的分币种聚合，避免只查合计也要搬运上万条明细。 */
+export function financeSummary(h: PersonalHost, selection: Select) {
+  const groups = h.select('transactions', { ...selection, projection: 'totals', limit: 4 })
+  const totals: ReturnType<typeof financeTotals> = {}
+  let totalMatched = 0
+  for (const group of groups) {
+    if (!Number.isSafeInteger(group.incomeMinor) || !Number.isSafeInteger(group.expenseMinor)) fail('MONEY_RANGE', '汇总超出安全整数范围')
+    const currency = String(group.currency)
+    const validated = financeTotals([
+      { id: currency + ':income', currency, type: 'income', amountMinor: group.incomeMinor },
+      { id: currency + ':expense', currency, type: 'expense', amountMinor: group.expenseMinor },
+    ])
+    totals[currency] = { ...validated[currency], count: Number(group.count) }
+    totalMatched += Number(group.count)
+  }
+  if (totalMatched > 20000) fail('LIMIT_EXCEEDED', '请缩小财务范围')
+  return { totals, totalMatched }
 }
 
 export { financeTotals, stable, links as personalLinks, other as otherEndpoint, pick as pickFields }

@@ -19,8 +19,8 @@ import { listTransactionsSchema } from './reads'
  * 服务端执行器（agentOps 服务端化，方案 docs/agentOps服务端化方案.md）
  *
  * **独立打包入口**（`scripts/build-server-executor.mjs` → `dist-server/server-executor.mjs`）：
- * - P2：10 个读工具（storage/pocketbase 直读 PB 中心，浏览器桥不在线也可用）；
- * - **P3：全量 27 工具**——写工具经 executor 同一份 dispatch（repositories 复合函数语义，
+ * - 兼容读工具与个人助手查询都经服务端授权；
+ * - 兼容写工具经 executor 同一份 dispatch（repositories 复合函数语义，
  *   数据关联关系与人在界面上操作一致），写入经 PocketBaseAdapter 落 PB 中心，
  *   客户端靠既有 pull 收敛。中/高风险写工具无票时返回 preview 信封（confirmFlow 共享模块，
  *   与浏览器桥逐字段一致）；票据签发/核销仍在 relay。
@@ -33,9 +33,29 @@ import { listTransactionsSchema } from './reads'
  */
 
 /** 同一份静态定义供生成器和服务器使用，每次发现只计算本凭据可见项。 */
-export function serverToolsList(domains: Record<string, boolean> = {}, principal?: AgentToolPrincipal) {
+export function serverToolsList(
+  domains: Record<string, boolean> = {},
+  principal?: AgentToolPrincipal,
+  fullCatalog = false,
+) {
   const visible = principal?.agentKey ? agentToolVisibility(principal, domains) : undefined
-  return toolCatalog().filter(tool => domains[tool.domain] === true && (!visible || visible(tool.name, tool.domain)))
+  const allowed = toolCatalog().filter(tool =>
+    domains[tool.domain] === true && (!visible || visible(tool.name, tool.domain)))
+  // 先按权限筛选，轻量的专用凭据保留本域全部入口。为 relay 的确认工具预留一位。
+  // 仅收窄发现，已保存的旧调用、撤回与回执依然走原来的逐次鉴权。
+  if (!visible || fullCatalog || allowed.length <= 19) return allowed
+  const primary: typeof allowed = []
+  const extra: typeof allowed = []
+  for (const tool of allowed) {
+    if (PERSONAL_TOOL_MAP.has(tool.name) || tool.name === 'resolveEntity') primary.push(tool)
+    else extra.push(tool)
+  }
+  // 只启用少数域时用已授权的专用入口补齐。保证仍有中高风险调用的凭据能发现取票入口。
+  if (!primary.some(t => t.risk !== 'low')) {
+    const index = extra.findIndex(t => t.risk !== 'low')
+    if (index >= 0) primary.push(...extra.splice(index, 1))
+  }
+  return primary.concat(extra.slice(0, Math.max(0, 19 - primary.length)))
 }
 
 /** 服务端兼容读保留错误信封；执行与浏览器使用同一份注册。 */
@@ -83,7 +103,7 @@ export interface ServerToolCallMeta {
  * - 中/高风险写工具：无票先 preview（confirmFlow 共享闸门），带票（relay 已核销）才真正执行。
  */
 export function initServerExecutor(opts: ServerExecutorOptions): {
-  listTools: (principal?: AgentToolPrincipal) => ReturnType<typeof serverToolsList>
+  listTools: (principal?: AgentToolPrincipal, fullCatalog?: boolean) => ReturnType<typeof serverToolsList>
   callTool: (name: string, input: unknown, meta?: ServerToolCallMeta) => Promise<AgentOpResult>
   handles: (name: string) => boolean
   authenticate: (credential: {kind:'agent';token:string}|{kind:'shared-transition'}) => Promise<Record<string, unknown>>
@@ -115,7 +135,7 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
   }
 
   return {
-    listTools: principal => serverToolsList(domains, principal),
+    listTools: (principal, fullCatalog) => serverToolsList(domains, principal, fullCatalog),
     authenticate: async credential => credential.kind === 'agent'
       ? agentAdapter.personal('agents/verify', credential)
       : pbAdapter.personal('agents/verify', credential),
@@ -162,6 +182,8 @@ export function initServerExecutor(opts: ServerExecutorOptions): {
       }
       // 兼容写入需要一个请求内的适配器编排计划；共享过渡复用已建立的拥有者连接。
       const readLinkTombstones = name === 'crm_addRelation' ||
+        // 改派后再选回原客户或清单时，会复用确定性 ID，预览要绑定旧边的实际版本。
+        (name === 'todo_updateTodo' && meta?.capabilities?.includes('link:read') === true) ||
         (name === 'link_link' && (input as Record<string, unknown> | undefined)?.kind === 'relation')
       const legacyAdapter = () => meta?.agentKey
         ? createPocketBaseAdapter({ ...agentPb, agentKey: meta.agentKey, agentCapabilities: meta.capabilities, readLinkTombstones })

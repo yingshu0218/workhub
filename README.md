@@ -19,15 +19,15 @@
 | 阶段 | 形态 | 状态 |
 |---|---|---|
 | 一（本期） | Web 浏览器优先（React + Vite + TS） | 🚧 开发中 |
-| 二（过渡） | PWA（manifest + 基础 Service Worker） | 🟡 基础件已就绪（`public/sw.js` + `manifest.webmanifest` 已落盘），待正式环境 HTTPS 激活 |
-| 三（终态） | Tauri 2 原生 App：Android / Windows / macOS | 🟡 历史桌面/Android包存在；第三版共用endpoint与缓存接线、自动分支已完成，未构建新APK或真机验收 |
+| 二（过渡） | PWA（manifest + Service Worker） | 正式站 HTTPS 和公开资源可达，断网仅限已验证会话内的缓存和草稿 |
+| 三（终态） | Tauri 2 原生 App（Android / Windows / macOS） | Android arm64 已于 2026-12-08 构建，真机登录、离线与改址仍待验收 |
 
-- **数据架构**：自托管 PocketBase 0.40.2 命令事务为真源；生产 Web 成功提交后更新 Dexie 镜像。稳定请求、具体预览、版本冲突和数据世代约束见 [可靠提交协议](docs/可靠提交协议-20261111.md)。生产Web与未来原生共用有界跨表增量缓存；新版原生在线命令已接线，未构建/真机验证。旧包/旧队列先导出核对，完整离线复合写入另行实施。
+- **数据架构**：自托管 PocketBase 0.40.2 命令事务为真源；生产 Web 成功提交后更新 Dexie 镜像。稳定请求、具体预览、版本冲突和数据世代约束见 [可靠提交协议](docs/可靠提交协议-20261111.md)。生产 Web 与原生共用有界跨表增量缓存；新版原生在线命令已接线，12 月 8 日的 arm64 包尚待真机验证。旧包/旧队列先导出核对，完整离线复合写入另行实施。
 - **缓存与草稿**：服务器持久保存正式事实，镜像按身份/世代隔离并可重建；未提交草稿与旧队列须保留核对，不能随业务缓存一起静默丢弃。首轮固定水位快照后按有界增量补拉，断网不显示已入账
 
-在「设置 → Agent 接入」为设备或 Agent 命名并生成一次性配对码。客户端兑换后用独立 token 连接 `/relay/mcp`，关闭网页后也能使用。管理员可以按名称撤销接入。[首次配对与自检](docs/一键接入-Agent说明.md) · [MCP 工具与参数](docs/skills/README.md) · [客户端协议](docs/个人助手客户端协议-20261112.md)
+在「设置 → Agent 接入」为设备或 Agent 命名并生成一次性配对码。客户端兑换后用独立 token 连接 `/relay/mcp`，关闭网页后也能使用。管理员可以按名称撤销接入。新版全域凭据默认显示 20 项工具，需查看完整授权目录时可用 `/relay/mcp?catalog=full` 重连，无需重新配对。[首次配对与自检](docs/一键接入-Agent说明.md) · [MCP 工具与参数](docs/skills/README.md) · [客户端协议](docs/个人助手客户端协议-20261112.md)
 
-验证入口：`npm run check:all`、`npm run build`、`npm run build:server`；真实PB合成验证使用 `PB_BIN=<0.40.2> npm run test:clients`、`npm run test:personal` 与 `npm run test:integration`。不自动连接正式库。
+提交前执行 `npm run check:all`。发布前执行 `PB_BIN=/path/to/pocketbase npm run check:release`，构建 Web 和服务端并用 PocketBase 0.40.2 在隔离库回归。需要带 SQLite 的 Python 3。另设 `PERSONAL_SCALE=1 SCALE_SAMPLES=30` 可对合成大库检查延迟。所有验证均无需连接正式库。
 
 ## 目录结构
 

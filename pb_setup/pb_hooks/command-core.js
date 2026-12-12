@@ -57,7 +57,7 @@ var SCOPE_FIELDS = {
   todos: ["customerId", "projectId", "status", "deleted"],
   notes: ["projectId", "deleted"],
   projectMilestones: ["projectId", "deleted"],
-  transactions: ["ledgerId", "type", "status", "deleted"],
+  transactions: ["ledgerId", "type", "status", "deleted", "currency", "amountMinor"],
   interactions: ["customerId", "projectId", "deleted"],
   ledgers: ["localId", "name", "deleted"],
   todoLists: ["localId", "name", "deleted"],

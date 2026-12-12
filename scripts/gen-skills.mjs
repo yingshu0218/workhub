@@ -142,7 +142,9 @@ function renderReadme(meta) {
 
 - 本目录写给**外部 Agent 的推理上下文**：工具 schema、作用、副作用、重试和参数示例；
 - \`mcp-tools.json\` 供机器校验，业务工具只读标注使用 MCP 的 \`annotations.readOnlyHint\`；
-- 静态目录包含 ${all.length} 个业务工具。独立接入的 \`tools/list\` 按本次凭据能力和部署域列出可用工具；relay 另无条件注入内置的 \`confirm_preview\`（票据只能由 relay 签发），故清单上限为 ${all.length + 1} 项。服务端继续核对具体入参和计划范围。
+- 静态目录包含 ${all.length} 个业务工具。独立接入先按凭据与部署域筛选。全域默认展示 20 项，含 6 个预览和共用的提交入口。小型专用清单会保留已授权的专用工具。
+- 需要单独创建笔记、待办、查询账本或直接建联时，如缺少工具，可在 \`tools/list\` 的 \`params._meta\` 中传 \`{"workhub/catalog":"full"}\`，或在 MCP 地址后加 \`?catalog=full\` 并重连。完整目录仍受原权限约束。
+- 独立接入仅在清单有中高风险操作时由 relay 加入 \`confirm_preview\`。只读待办有 5 项。旧共享桥保留完整目录，上限 51 项。
 
 ## 协议与安全边界
 
