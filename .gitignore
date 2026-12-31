@@ -14,6 +14,7 @@ dist/
 # 客户端配置含本机路径。Codex 和 Hermes 在干净检出时也要能发现通用技能，
 # 因此只跟踪共用的 workhub-bridge 入口，其他投放副本由安装器刷新。
 .agents/*
+!.agents/environment.json
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/workhub-bridge/
